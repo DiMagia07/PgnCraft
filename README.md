@@ -87,12 +87,16 @@ PgnCraft/
 
 ## Licença
 
-[MIT](LICENSE) para o código deste repositório. O motor Stockfish é baixado separadamente e
-distribuído sob a licença GPLv3.
+O PgnCraft é software livre sob a **GNU General Public License v3.0** (GPLv3) — veja
+[LICENSE](LICENSE). Você pode usar, estudar, modificar e redistribuir, desde que as
+versões redistribuídas continuem abertas sob a mesma licença.
+Copyright (C) 2026 DiMagia07.
 
-Componentes de terceiros usados pelo aplicativo:
+O código-fonte completo está neste repositório e o `.zip` publicado também inclui o
+arquivo `LICENSE`. Componentes de terceiros e suas licenças estão em
+[THIRD-PARTY.md](THIRD-PARTY.md):
 
 - **python-chess** (biblioteca `chess`) — GPLv3.
-- **PySide6 / Qt** — LGPLv3.
-- As peças do tabuleiro usam um conjunto SVG livre (Cburnett); confira a licença original
-  antes de redistribuir.
+- **PySide6 / Qt** — LGPLv3 (as DLLs ficam em arquivos separados, substituíveis).
+- **Stockfish** — GPLv3; não é distribuído junto, o aplicativo baixa do site oficial.
+- **Peças Cburnett** — CC BY-SA 3.0.

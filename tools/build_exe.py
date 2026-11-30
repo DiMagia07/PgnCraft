@@ -58,7 +58,7 @@ def escrever_version_info(versao: str) -> str:
          StringStruct(u'FileDescription', u'PgnCraft - analise de partidas de xadrez'),
          StringStruct(u'FileVersion', u'{versao}'),
          StringStruct(u'InternalName', u'PgnCraft'),
-         StringStruct(u'LegalCopyright', u'MIT'),
+         StringStruct(u'LegalCopyright', u'GPLv3'),
          StringStruct(u'OriginalFilename', u'PgnCraft.exe'),
          StringStruct(u'ProductName', u'PgnCraft'),
          StringStruct(u'ProductVersion', u'{versao}')])
@@ -142,7 +142,7 @@ def main() -> int:
     escrever_version_info(v)
     run("-m", "PyInstaller", "--noconfirm", "--clean", os.path.join(ROOT, "PgnCraft.spec"))
 
-    for doc in ("README.md", "LICENSE"):
+    for doc in ("README.md", "LICENSE", "THIRD-PARTY.md"):
         origem = os.path.join(ROOT, doc)
         if os.path.isfile(origem):
             shutil.copy2(origem, os.path.join(DIST, doc))
