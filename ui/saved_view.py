@@ -55,7 +55,9 @@ class SavedView(QWidget):
 
     def load(self, games):
         self._games = [dict(g) for g in games]
+        self.search.blockSignals(True)
         self.search.clear()
+        self.search.blockSignals(False)
         self._fill(self._games)
 
     def _fill(self, games):
@@ -72,10 +74,20 @@ class SavedView(QWidget):
             item = QListWidgetItem(f"{g['white']}{elo_w}  vs  {g['black']}{elo_b}\n{line2}")
             item.setData(Qt.UserRole, g["id"])
             self.list.addItem(item)
-        has = self.list.count() > 0
-        self.empty.setVisible(not has)
-        self.list.setVisible(has or bool(self.search.text()))
-        if has:
+        tem = self.list.count() > 0
+        if tem:
+            self.empty.hide()
+        else:
+            buscando = bool(self.search.text().strip())
+            if buscando and self._games:
+                self.empty.setText("Nenhuma partida encontrada para essa busca.")
+            else:
+                self.empty.setText(
+                    "Nenhuma partida analisada ainda.\n"
+                    "Clique em “Nova partida” para começar."
+                )
+            self.empty.show()
+        if tem:
             self.list.setCurrentRow(0)
 
     def _filter(self, text):

@@ -1,9 +1,12 @@
 """Banco de dados SQLite para armazenar partidas e análises."""
-import json
 import sqlite3
 from datetime import datetime
 
 from . import analyzer, config, pgn_reader
+
+# Versão da estrutura do banco. Ao mudar colunas/tabelas, suba o número em
+# Database._migrate(): o banco do usuário é atualizado no lugar, sem perder
+# o histórico.
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -25,6 +28,8 @@ CREATE TABLE IF NOT EXISTS games (
     final_fen TEXT,
     precisao_brancas REAL,
     precisao_pretas REAL,
+    analysis_depth INTEGER,
+    engine_name TEXT,
     created_at TEXT
 );
 
@@ -50,15 +55,57 @@ CREATE TABLE IF NOT EXISTS moves (
     e_forcado INTEGER,
     e_recaptura INTEGER
 );
+
+CREATE INDEX IF NOT EXISTS idx_moves_game ON moves(game_id, id);
+"""
+
+_MOVE_INSERT = """
+    INSERT INTO moves (
+        game_id, numero, cor, san, uci, fen_antes, clock, timestamp,
+        categoria, perda, precisao, eval_antes, eval_depois,
+        melhor_uci, melhor_san, segundo_cp, e_mate, e_forcado, e_recaptura
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 """
 
 
 class Database:
     def __init__(self, path: str | None = None):
         self.path = path or config.get_db_path()
-        self.conn = sqlite3.connect(self.path)
+        # timeout: se outra instância estiver gravando, espera em vez de falhar
+        self.conn = sqlite3.connect(self.path, timeout=10)
         self.conn.row_factory = sqlite3.Row
+        # sem isso o ON DELETE CASCADE da tabela moves nunca era aplicado
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        # WAL deixa leitura e escrita conviverem sem "database is locked"
+        self.conn.execute("PRAGMA journal_mode = WAL")
+        self.conn.execute("PRAGMA synchronous = NORMAL")
         self.conn.executescript(_SCHEMA)
+        self._migrate()
+        self.conn.commit()
+
+    def _migrate(self) -> None:
+        version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+
+        if version < 1:
+            # Bancos da 1.0.1: o FK nunca esteve ligado, então pode haver lances
+            # apontando para partidas já excluídas.
+            self.conn.execute(
+                "DELETE FROM moves WHERE game_id NOT IN (SELECT id FROM games)"
+            )
+            self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_moves_game ON moves(game_id, id)"
+            )
+            self.conn.execute("PRAGMA user_version = 1")
+            version = 1
+
+        if version < 2:
+            colunas = {r["name"] for r in self.conn.execute("PRAGMA table_info(games)")}
+            if "analysis_depth" not in colunas:
+                self.conn.execute("ALTER TABLE games ADD COLUMN analysis_depth INTEGER")
+            if "engine_name" not in colunas:
+                self.conn.execute("ALTER TABLE games ADD COLUMN engine_name TEXT")
+            self.conn.execute("PRAGMA user_version = 2")
+
         self.conn.commit()
 
     def close(self) -> None:
@@ -72,87 +119,123 @@ class Database:
 
     # ------------------------------------------------------------------ jogos
 
+    def find_game(self, signature: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM games WHERE signature = ?", (signature,)
+        ).fetchone()
+
     def find_by_signature(self, signature: str) -> int | None:
         row = self.conn.execute(
             "SELECT id FROM games WHERE signature = ?", (signature,)
         ).fetchone()
         return row["id"] if row else None
 
-    def save_game(self, gd: pgn_reader.GameData, ga: analyzer.GameAnalysis) -> int:
+    def save_game(
+        self,
+        gd: pgn_reader.GameData,
+        ga: analyzer.GameAnalysis,
+        depth: int | None = None,
+        engine_name: str | None = None,
+        replace: bool = False,
+    ) -> int:
+        """Grava a partida. Com replace=True, sobrescreve a análise existente."""
         signature = pgn_reader.game_signature(gd)
         existing = self.find_by_signature(signature)
-        if existing is not None:
+        if existing is not None and not replace:
             return existing
 
         h = gd.headers
-        cur = self.conn.execute(
-            """
-            INSERT INTO games (
-                signature, pgn, white, black, white_elo, black_elo, date,
-                result, termination, eco, time_control, round, event, site,
-                final_fen, precisao_brancas, precisao_pretas, created_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            """,
-            (
-                signature,
-                gd.pgn,
-                gd.white,
-                gd.black,
-                _int_or_none(h.get("WhiteElo")),
-                _int_or_none(h.get("BlackElo")),
-                h.get("Date"),
-                gd.result,
-                h.get("Termination"),
-                h.get("ECO"),
-                h.get("TimeControl"),
-                h.get("Round"),
-                h.get("Event"),
-                h.get("Site"),
-                gd.final_fen,
-                ga.precisao_brancas,
-                ga.precisao_pretas,
-                datetime.now().isoformat(timespec="seconds"),
-            ),
+        valores = (
+            gd.pgn,
+            gd.white,
+            gd.black,
+            _int_or_none(h.get("WhiteElo")),
+            _int_or_none(h.get("BlackElo")),
+            h.get("Date"),
+            gd.result,
+            h.get("Termination"),
+            h.get("ECO"),
+            h.get("TimeControl"),
+            h.get("Round"),
+            h.get("Event"),
+            h.get("Site"),
+            gd.final_fen,
+            ga.precisao_brancas,
+            ga.precisao_pretas,
+            int(depth) if depth else None,
+            engine_name,
+            datetime.now().isoformat(timespec="seconds"),
         )
-        game_id = cur.lastrowid
 
-        for m in ga.moves:
-            self.conn.execute(
-                """
-                INSERT INTO moves (
-                    game_id, numero, cor, san, uci, fen_antes, clock, timestamp,
-                    categoria, perda, precisao, eval_antes, eval_depois,
-                    melhor_uci, melhor_san, segundo_cp, e_mate, e_forcado, e_recaptura
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """,
-                (
-                    game_id,
-                    m.numero,
-                    m.cor,
-                    m.san,
-                    m.uci,
-                    m.fen_antes,
-                    m.clock,
-                    m.timestamp,
-                    m.categoria,
-                    m.perda,
-                    m.precisao,
-                    m.eval_antes,
-                    m.eval_depois,
-                    m.melhor_uci,
-                    m.melhor_san,
-                    m.segundo_cp,
-                    int(m.e_mate),
-                    int(m.e_forcado),
-                    int(m.e_recaptura),
-                ),
+        with self.conn:  # transação: ou grava tudo, ou nada
+            if existing is not None:
+                self.conn.execute("DELETE FROM moves WHERE game_id = ?", (existing,))
+                self.conn.execute(
+                    """
+                    UPDATE games SET
+                        pgn = ?, white = ?, black = ?, white_elo = ?, black_elo = ?,
+                        date = ?, result = ?, termination = ?, eco = ?,
+                        time_control = ?, round = ?, event = ?, site = ?,
+                        final_fen = ?, precisao_brancas = ?, precisao_pretas = ?,
+                        analysis_depth = ?, engine_name = ?, created_at = ?
+                    WHERE id = ?
+                    """,
+                    (*valores, existing),
+                )
+                game_id = existing
+            else:
+                cur = self.conn.execute(
+                    """
+                    INSERT INTO games (
+                        signature, pgn, white, black, white_elo, black_elo,
+                        date, result, termination, eco, time_control, round,
+                        event, site, final_fen, precisao_brancas, precisao_pretas,
+                        analysis_depth, engine_name, created_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    (signature, *valores),
+                )
+                game_id = cur.lastrowid
+
+            self.conn.executemany(
+                _MOVE_INSERT,
+                [
+                    (
+                        game_id,
+                        m.numero,
+                        m.cor,
+                        m.san,
+                        m.uci,
+                        m.fen_antes,
+                        m.clock,
+                        m.timestamp,
+                        m.categoria,
+                        m.perda,
+                        m.precisao,
+                        m.eval_antes,
+                        m.eval_depois,
+                        m.melhor_uci,
+                        m.melhor_san,
+                        m.segundo_cp,
+                        int(m.e_mate),
+                        int(m.e_forcado),
+                        int(m.e_recaptura),
+                    )
+                    for m in ga.moves
+                ],
             )
-        self.conn.commit()
         return game_id
 
     def list_games(self) -> list[sqlite3.Row]:
+        # Sem o PGN: a lista do histórico não precisa do texto completo
         return self.conn.execute(
-            "SELECT * FROM games ORDER BY created_at DESC, id DESC"
+            """
+            SELECT id, white, black, white_elo, black_elo, date, result, eco,
+                   precisao_brancas, precisao_pretas, analysis_depth, engine_name,
+                   created_at
+            FROM games
+            ORDER BY created_at DESC, id DESC
+            """
         ).fetchall()
 
     def get_game(self, game_id: int) -> sqlite3.Row | None:
@@ -166,8 +249,8 @@ class Database:
         ).fetchall()
 
     def delete_game(self, game_id: int) -> None:
-        self.conn.execute("DELETE FROM games WHERE id = ?", (game_id,))
-        self.conn.commit()
+        with self.conn:
+            self.conn.execute("DELETE FROM games WHERE id = ?", (game_id,))
 
     def load_analysis(self, game_id: int) -> analyzer.GameAnalysis:
         game = self.get_game(game_id)

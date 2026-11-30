@@ -1,4 +1,6 @@
 """Tela 'Nova partida': colar PGN, abrir arquivo, escolher o jogador e analisar."""
+import html
+
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
@@ -107,10 +109,22 @@ class ImportView(QWidget):
         if not path:
             return
         try:
-            with open(path, "r", encoding="utf-8-sig") as f:
-                self.pgn_edit.setPlainText(f.read())
-        except (OSError, UnicodeDecodeError) as e:
+            with open(path, "rb") as f:
+                bruto = f.read()
+        except OSError as e:
             QMessageBox.critical(self, "Erro", f"Não foi possível ler o arquivo:\n{e}")
+            return
+        # PGNs vindos de sites antigos podem não estar em UTF-8
+        if bruto[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            codificacoes = ("utf-16",)
+        else:
+            codificacoes = ("utf-8-sig", "cp1252", "latin-1")
+        for codificacao in codificacoes:
+            try:
+                self.pgn_edit.setPlainText(bruto.decode(codificacao))
+                return
+            except UnicodeDecodeError:
+                continue
 
     def _validar(self):
         text = self.pgn_edit.toPlainText()
@@ -129,8 +143,14 @@ class ImportView(QWidget):
         self.error_label.setText("")
 
         h = gd.headers
-        det = [f"<b style='font-size:15px'>{gd.white}</b> vs <b style='font-size:15px'>{gd.black}</b>"]
-        extras = [x for x in (h.get("Date"), gd.result, f"{len(gd.moves)} lances") if x and x != "?"]
+        brancas = html.escape(gd.white)
+        pretas = html.escape(gd.black)
+        det = [f"<b style='font-size:15px'>{brancas}</b> vs <b style='font-size:15px'>{pretas}</b>"]
+        extras = [
+            html.escape(str(x))
+            for x in (h.get("Date"), gd.result, f"{len(gd.moves)} lances")
+            if x and x != "?"
+        ]
         det.append(f"<span style='color:{theme.MUTED}'>{' · '.join(extras)}</span>")
         self.lbl_game.setText("<br>".join(det))
 

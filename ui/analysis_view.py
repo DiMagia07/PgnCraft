@@ -1,4 +1,6 @@
 """Tela de análise: tabuleiro centralizado, navegação, lista de lances e jogador."""
+import html
+
 import chess
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
@@ -8,7 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from pgncraft import config
-from . import theme
+from . import sounds, theme
 from .board_widget import BoardWidget
 
 
@@ -39,9 +41,12 @@ def fmt_clock(value) -> str:
 class AnalysisView(QWidget):
     ver_resumo = Signal()
     jogador_escolhido = Signal(str)
+    reanalisar = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, config_store, parent=None):
         super().__init__(parent)
+        self.config_store = config_store
+        self.sounds = sounds.SoundPlayer(bool(config_store.get("sound_enabled", True)))
         self.ga = None
         self.idx = -1
         self.positions = []     # FEN após cada lance; positions[0] = início
@@ -69,6 +74,25 @@ class AnalysisView(QWidget):
         hl.addWidget(self.lbl_black, 1)
         root.addWidget(self.header)
 
+        # ------------------------------- aviso de análise vinda do histórico
+        self.cache_bar = QFrame()
+        self.cache_bar.setObjectName("cacheBar")
+        cbl = QHBoxLayout(self.cache_bar)
+        cbl.setContentsMargins(12, 6, 12, 6)
+        cbl.setSpacing(10)
+        self.cache_lbl = QLabel()
+        self.cache_lbl.setObjectName("hint")
+        self.cache_lbl.setWordWrap(True)
+        self.reanalisar_btn = QPushButton("Reanalisar")
+        self.reanalisar_btn.setObjectName("smallBtn")
+        self.reanalisar_btn.setFocusPolicy(Qt.NoFocus)
+        self.reanalisar_btn.setToolTip("Refaz a análise desta partida com a profundidade atual")
+        self.reanalisar_btn.clicked.connect(self.reanalisar.emit)
+        cbl.addWidget(self.cache_lbl, 1)
+        cbl.addWidget(self.reanalisar_btn)
+        self.cache_bar.hide()
+        root.addWidget(self.cache_bar)
+
         body = QHBoxLayout()
         body.setSpacing(16)
 
@@ -94,6 +118,16 @@ class AnalysisView(QWidget):
             b.clicked.connect(slot)
             nav.addWidget(b)
         nav.addStretch(1)
+
+        self.sound_btn = QPushButton("Som")
+        self.sound_btn.setObjectName("smallBtn")
+        self.sound_btn.setCheckable(True)
+        self.sound_btn.setChecked(self.sounds.enabled)
+        self.sound_btn.setFocusPolicy(Qt.NoFocus)
+        self.sound_btn.setFixedWidth(52)
+        self.sound_btn.setToolTip("Sons ao navegar pelos lances")
+        self.sound_btn.toggled.connect(self._toggle_sound)
+        nav.addWidget(self.sound_btn)
         center.addLayout(nav)
 
         self.info = QFrame()
@@ -187,16 +221,19 @@ class AnalysisView(QWidget):
 
         # jogadores (cabeçalho e seletor)
         def elo(key):
-            v = gd.headers.get(key, "")
-            return f" <span style='color:{theme.MUTED}'>({v})</span>" if v.strip().isdigit() else ""
+            v = str(gd.headers.get(key, "")).strip()
+            return (f" <span style='color:{theme.MUTED}'>({html.escape(v)})</span>"
+                    if v.isdigit() else "")
 
+        brancas = html.escape(gd.white)
+        pretas = html.escape(gd.black)
         self.lbl_white.setText(
-            f"<span style='font-size:20px'>\u2654</span> <b style='font-size:15px'>{gd.white}</b>{elo('WhiteElo')}"
+            f"<span style='font-size:20px'>\u2654</span> <b style='font-size:15px'>{brancas}</b>{elo('WhiteElo')}"
             f"<br><span style='font-size:20px;font-weight:700'>{ga.precisao_brancas:.1f}%</span>"
             f" <span style='color:{theme.MUTED}'>de acertos</span>"
         )
         self.lbl_black.setText(
-            f"<b style='font-size:15px'>{gd.black}</b>{elo('BlackElo')} <span style='font-size:20px'>\u265a</span>"
+            f"<b style='font-size:15px'>{pretas}</b>{elo('BlackElo')} <span style='font-size:20px'>\u265a</span>"
             f"<br><span style='font-size:20px;font-weight:700'>{ga.precisao_pretas:.1f}%</span>"
             f" <span style='color:{theme.MUTED}'>de acertos</span>"
         )
@@ -215,6 +252,47 @@ class AnalysisView(QWidget):
         self._build_move_list()
         self.idx = len(ga.moves) - 1
         self._refresh()
+
+    # ---------------------------------------------- aviso de análise salva
+
+    def set_cache_info(self, depth, engine_name, current_depth=None):
+        partes = ["Análise salva"]
+        if depth:
+            partes.append(f"profundidade {int(depth)}")
+        if engine_name:
+            partes.append(str(engine_name))
+        texto = " · ".join(partes)
+        if depth and current_depth and int(depth) != int(current_depth):
+            texto += (
+                f" — a configuração atual é profundidade {int(current_depth)}. "
+                "Use Reanalisar para refazer com esse valor."
+            )
+        self.cache_lbl.setText(texto)
+        self.cache_bar.show()
+
+    def clear_cache_info(self):
+        self.cache_bar.hide()
+
+    # ------------------------------------------------------------------ som
+
+    def _toggle_sound(self, ligado: bool):
+        self.sounds.enabled = bool(ligado)
+        self.config_store.set("sound_enabled", bool(ligado))
+
+    def _tocar_som(self, idx: int):
+        if idx < 0 or idx >= len(self.ga.moves):
+            return
+        try:
+            m = self.ga.moves[idx]
+            antes = chess.Board(m.fen_antes)
+            mv = chess.Move.from_uci(m.uci)
+            depois = antes.copy()
+            depois.push(mv)
+            self.sounds.play(sounds.classify(antes, mv, depois))
+        except (ValueError, KeyError):
+            pass
+
+    # ------------------------------------------------------------ controles
 
     def _on_player_chosen(self, index: int):
         name = self.player_combo.itemData(index)
@@ -248,8 +326,13 @@ class AnalysisView(QWidget):
     def _go(self, idx: int):
         if not self.ga:
             return
-        self.idx = max(-1, min(len(self.ga.moves) - 1, idx))
+        novo = max(-1, min(len(self.ga.moves) - 1, idx))
+        if novo == self.idx:
+            self._refresh()
+            return
+        self.idx = novo
         self._refresh()
+        self._tocar_som(novo)
 
     def _on_item_clicked(self, item):
         self._go(item.data(Qt.UserRole))
@@ -276,7 +359,7 @@ class AnalysisView(QWidget):
             cat = config.CATEGORIES[m.categoria]
             num = f"{m.numero}." if m.cor == "white" else f"{m.numero}..."
             self.info_title.setText(
-                f"<b style='font-size:15px'>{num} {m.san}</b> &nbsp;"
+                f"<b style='font-size:15px'>{num} {html.escape(m.san)}</b> &nbsp;"
                 f"<b style='color:{cat['cor']}'>{cat['selo']} {cat['nome']}</b>"
             )
             partes = []

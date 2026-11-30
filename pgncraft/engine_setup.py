@@ -1,4 +1,5 @@
 """Download do Stockfish (Windows) para a pasta engine/ ao lado do programa."""
+import ctypes
 import io
 import os
 import sys
@@ -8,7 +9,23 @@ import zipfile
 from . import config
 
 BASE_URL = "https://github.com/official-stockfish/Stockfish/releases/download/sf_17/"
+# O primeiro exige AVX2 (CPUs de 2013 em diante). O segundo é o build genérico,
+# para processadores antigos — sem ele o motor abria e morria na hora.
 ARQUIVOS = ["stockfish-windows-x86-64-avx2.zip", "stockfish-windows-x86-64.zip"]
+
+# Constante de winnt.h (IsProcessorFeaturePresent)
+_PF_AVX2 = 40
+
+
+class DownloadCancelled(Exception):
+    """Levantada quando o usuário cancela o download."""
+
+
+def _cpu_has_avx2() -> bool:
+    try:
+        return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(_PF_AVX2))
+    except (AttributeError, OSError):
+        return False
 
 
 def engine_dir() -> str:
@@ -20,10 +37,11 @@ def engine_dir() -> str:
     return os.path.join(root, "engine")
 
 
-def download_stockfish(progress_cb=None) -> str:
+def download_stockfish(progress_cb=None, should_cancel=None) -> str:
     """Baixa e instala o Stockfish. Retorna o caminho do .exe. Levanta exceção se falhar.
 
-    progress_cb(baixado_bytes, total_bytes) é chamado durante o download.
+    progress_cb(baixado_bytes, total_bytes) é chamado durante o download e
+    should_cancel() é consultado antes de cada pedaço.
     """
     dest_dir = engine_dir()
     dest = os.path.join(dest_dir, "stockfish.exe")
@@ -31,11 +49,36 @@ def download_stockfish(progress_cb=None) -> str:
         return dest
     os.makedirs(dest_dir, exist_ok=True)
 
-    url = BASE_URL + ARQUIVOS[0]
+    nomes = list(ARQUIVOS)
+    if not _cpu_has_avx2():
+        nomes.reverse()
+
+    erros = []
+    for nome in nomes:
+        try:
+            return _baixar(nome, dest, progress_cb, should_cancel)
+        except DownloadCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            erros.append(f"{nome}: {exc}")
+
+    detalhe = "\n".join(erros)
+    raise RuntimeError(
+        "Não foi possível baixar o Stockfish automaticamente.\n"
+        f"{detalhe}\n\n"
+        "Baixe manualmente em https://stockfishchess.org/download/ e salve o "
+        "arquivo como engine\\stockfish.exe, na pasta do programa."
+    )
+
+
+def _baixar(nome: str, dest: str, progress_cb, should_cancel) -> str:
+    url = BASE_URL + nome
     buf = io.BytesIO()
-    with urllib.request.urlopen(url, timeout=60) as r:
+    with urllib.request.urlopen(url, timeout=30) as r:
         total = int(r.headers.get("Content-Length") or 0)
         while True:
+            if should_cancel is not None and should_cancel():
+                raise DownloadCancelled()
             chunk = r.read(256 * 1024)
             if not chunk:
                 break

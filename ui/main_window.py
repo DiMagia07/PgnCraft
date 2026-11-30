@@ -44,7 +44,7 @@ class MainWindow(QMainWindow):
 
         self.import_view = ImportView(self.config_store)
         self.saved_view = SavedView()
-        self.analysis_view = AnalysisView()
+        self.analysis_view = AnalysisView(self.config_store)
         self.summary_view = SummaryView()
         for w in (self.import_view, self.saved_view, self.analysis_view, self.summary_view):
             self.stack.addWidget(w)
@@ -53,6 +53,7 @@ class MainWindow(QMainWindow):
         self.saved_view.abrir.connect(self._open_saved)
         self.saved_view.excluir.connect(self._delete_saved)
         self.analysis_view.ver_resumo.connect(lambda: self._goto(PAGE_SUMMARY))
+        self.analysis_view.reanalisar.connect(self._reanalisar)
         self.analysis_view.jogador_escolhido.connect(
             lambda n: self.config_store.set("player_name", n)
         )
@@ -142,7 +143,7 @@ class MainWindow(QMainWindow):
         )
         if ans != QMessageBox.Yes:
             return
-        dlg = QProgressDialog("Baixando o Stockfish...", None, 0, 100, self)
+        dlg = QProgressDialog("Baixando o Stockfish...", "Cancelar", 0, 100, self)
         dlg.setWindowTitle("Baixando")
         dlg.setWindowModality(Qt.WindowModal)
         dlg.setMinimumDuration(0)
@@ -154,6 +155,12 @@ class MainWindow(QMainWindow):
         self.dl_worker.progress.connect(
             lambda a, b: dlg.setValue(a * 100 // b if b else 0)
         )
+
+        def cancelar():
+            self.dl_worker.cancel()
+            dlg.close()
+
+        dlg.canceled.connect(cancelar)
 
         def ok(path):
             dlg.close()
@@ -180,18 +187,28 @@ class MainWindow(QMainWindow):
             self.saved_view.load(self.db.list_games())
         elif page == PAGE_SUMMARY and self.current_ga:
             self.summary_view.load(self.current_ga)
-        elif page == PAGE_IMPORT and self.stack.currentIndex() != PAGE_IMPORT:
-            self.import_view.reset()
+        # ao voltar para "Nova partida" o texto colado é preservado de propósito
         self.stack.setCurrentIndex(page)
         self.nav_buttons[page].setChecked(True)
 
-    def _show_analysis(self, ga):
+    def _show_analysis(self, ga, cache_info=None):
         self.current_ga = ga
         nome = self.config_store.get("player_name", "")
         self.analysis_view.load(ga, nome)
+        if cache_info:
+            self.analysis_view.set_cache_info(*cache_info, current_depth=self._depth())
+        else:
+            self.analysis_view.clear_cache_info()
         self.nav_buttons[PAGE_ANALYSIS].setEnabled(True)
         self.nav_buttons[PAGE_SUMMARY].setEnabled(True)
         self._goto(PAGE_ANALYSIS)
+
+    def _reanalisar(self):
+        """Refaz a análise da partida atual (ignora o cache)."""
+        if self.current_ga is None:
+            return
+        nome = self.config_store.get("player_name", "")
+        self._start_analysis(self.current_ga.game, nome, force=True)
 
     # ------------------------------------------------------------------- fluxo
 
@@ -201,16 +218,17 @@ class MainWindow(QMainWindow):
         except (TypeError, ValueError):
             return config.DEFAULT_ANALYSIS_DEPTH
 
-    def _start_analysis(self, gd: pgn_reader.GameData, player: str):
+    def _start_analysis(self, gd: pgn_reader.GameData, player: str, force: bool = False):
         if self.worker is not None and self.worker.isRunning():
             return
-        existing = self.db.find_by_signature(pgn_reader.game_signature(gd))
-        if existing is not None:   # já analisada: abre direto, sem recalcular
-            self._open_saved(existing)
-            return
+        if not force:
+            existing = self.db.find_by_signature(pgn_reader.game_signature(gd))
+            if existing is not None:   # já analisada: abre direto, sem recalcular
+                self._open_saved(existing)
+                return
 
         if not self.stockfish_path:
-            self._offer_download(lambda: self._start_analysis(gd, player))
+            self._offer_download(lambda: self._start_analysis(gd, player, force=force))
             return
 
         self.progress = QProgressDialog("Preparando análise...", "Cancelar", 0, 0, self)
@@ -250,8 +268,14 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, ga, gd):
         self._close_progress()
+        worker = self.worker
         try:
-            self.db.save_game(gd, ga)
+            self.db.save_game(
+                gd, ga,
+                depth=getattr(worker, "depth", None),
+                engine_name=getattr(worker, "engine_name", None),
+                replace=True,   # se já existia, esta análise substitui a antiga
+            )
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "Aviso", f"Não foi possível salvar no banco:\n{exc}")
         self._show_analysis(ga)
@@ -266,10 +290,14 @@ class MainWindow(QMainWindow):
     def _open_saved(self, game_id: int):
         try:
             ga = self.db.load_analysis(game_id)
+            row = self.db.get_game(game_id)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Erro", f"Não foi possível abrir a análise:\n{exc}")
             return
-        self._show_analysis(ga)
+        info = None
+        if row is not None:
+            info = (row["analysis_depth"], row["engine_name"])
+        self._show_analysis(ga, info)
 
     def _delete_saved(self, game_id: int):
         self.db.delete_game(game_id)
@@ -278,7 +306,14 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if self.worker is not None and self.worker.isRunning():
             self.worker.cancel()
-            self.worker.wait(5000)
+            # a busca atual do motor não é interrompível; 10 s cobre com folga
+            # a profundidade padrão. Só então, como último recurso, encerra.
+            if not self.worker.wait(10000):
+                self.worker.terminate()
+                self.worker.wait(2000)
+        if self.dl_worker is not None and self.dl_worker.isRunning():
+            self.dl_worker.cancel()
+            self.dl_worker.wait(3000)
         try:
             self.db.close()
         except Exception:  # noqa: BLE001

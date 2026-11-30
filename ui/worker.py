@@ -16,6 +16,7 @@ class AnalysisWorker(QThread):
         self.gd = gd
         self.stockfish_path = stockfish_path
         self.depth = depth
+        self.engine_name = None
         self._cancel = False
 
     def cancel(self):
@@ -25,6 +26,7 @@ class AnalysisWorker(QThread):
         eng = engine.Engine(self.stockfish_path, self.depth)
         try:
             eng.start()
+            self.engine_name = eng.name
             ga = analyzer.analyze_game(
                 self.gd, eng,
                 progress_cb=lambda a, b: self.progress.emit(a, b),
@@ -45,10 +47,22 @@ class DownloadWorker(QThread):
     done = Signal(str)
     failed = Signal(str)
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
     def run(self):
         from pgncraft import engine_setup
         try:
-            path = engine_setup.download_stockfish(lambda a, b: self.progress.emit(a, b))
+            path = engine_setup.download_stockfish(
+                lambda a, b: self.progress.emit(a, b),
+                should_cancel=lambda: self._cancel,
+            )
             self.done.emit(path)
+        except engine_setup.DownloadCancelled:
+            pass
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(str(exc))

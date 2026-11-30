@@ -177,6 +177,19 @@ QFrame#infoBar {{
     border-radius: 10px;
 }}
 QFrame#infoBar QLabel {{ background-color: transparent; }}
+QFrame#cacheBar {{
+    background-color: {PANEL_2};
+    border: 1px solid {BORDER};
+    border-radius: 8px;
+}}
+QFrame#cacheBar QLabel {{ background-color: transparent; }}
+QPushButton#smallBtn {{ padding: 5px 12px; font-size: 12px; }}
+QPushButton#smallBtn:checked {{
+    background-color: {ACCENT};
+    border-color: {ACCENT};
+    color: #111111;
+    font-weight: 700;
+}}
 QProgressDialog, QMessageBox {{ background-color: {PANEL}; }}
 QProgressBar {{
     background-color: {PANEL_2}; border: 1px solid {BORDER};

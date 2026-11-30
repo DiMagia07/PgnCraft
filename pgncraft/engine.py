@@ -29,6 +29,16 @@ class Engine:
         except chess.engine.EngineError:
             pass
 
+    @property
+    def name(self) -> str | None:
+        """Nome/versão informados pelo próprio motor (ex.: 'Stockfish 17')."""
+        if self._engine is None:
+            return None
+        try:
+            return self._engine.id.get("name")
+        except Exception:  # noqa: BLE001 - motor encerrado/corrompido
+            return None
+
     def close(self) -> None:
         if self._engine is not None:
             try:

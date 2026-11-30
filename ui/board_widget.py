@@ -1,10 +1,13 @@
 """Widget que desenha o tabuleiro, peças, setas, selos e barra de vantagem."""
+import math
 import os
 import sys
 
 import chess
-from PySide6.QtCore import Qt, QRectF, QPointF, QSize
-from PySide6.QtGui import QPainter, QColor, QPen, QBrush, QFont, QPolygonF
+from PySide6.QtCore import Qt, QRectF, QPointF, QSize, QTimer
+from PySide6.QtGui import (
+    QPainter, QColor, QPen, QBrush, QFont, QPolygonF, QRadialGradient,
+)
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget, QSizePolicy
 
@@ -59,8 +62,15 @@ class BoardWidget(QWidget):
         self.before_fen = None      # posição anterior ao lance (para a seta)
         self.categoria = None       # chave da categoria (selo sobre a peça)
         self.eval_white_cp = 0
+        self.check_square = None    # casa do rei em cheque (None = sem cheque)
+        self.checkmate = False
         self._eb = 44               # largura da barra de vantagem + rótulo
         self._cs = 18               # faixa de coordenadas
+        self._phase = 0.0
+        # pulso do brilho vermelho enquanto o rei estiver em cheque
+        self._pulse = QTimer(self)
+        self._pulse.setInterval(40)
+        self._pulse.timeout.connect(self._tick)
 
     def sizeHint(self) -> QSize:
         return QSize(700, 640)
@@ -75,11 +85,40 @@ class BoardWidget(QWidget):
         self.before_fen = before_fen
         self.categoria = categoria
         self.eval_white_cp = eval_white_cp
+        self.check_square = None
+        self.checkmate = False
+        if board.is_check():
+            self.check_square = board.king(board.turn)
+            self.checkmate = board.is_checkmate()
+        self._update_pulse()
         self.update()
 
     def set_flipped(self, flipped: bool):
         self.flipped = flipped
         self.update()
+
+    # ------------------------------------------------------------------ pulso
+
+    def _tick(self):
+        self._phase = (self._phase + 0.16) % (2 * math.pi)
+        self.update()
+
+    def _update_pulse(self):
+        """O brilho pulsa no cheque e fica fixo no mate."""
+        ativo = self.check_square is not None and not self.checkmate and self.isVisible()
+        if ativo and not self._pulse.isActive():
+            self._phase = 0.0
+            self._pulse.start()
+        elif not ativo and self._pulse.isActive():
+            self._pulse.stop()
+
+    def hideEvent(self, event):
+        self._pulse.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_pulse()
 
     # ---------------------------------------------------------------- pintura
 
@@ -119,6 +158,8 @@ class BoardWidget(QWidget):
 
         self._draw_eval_bar(p, ox, oy, sq)
         self._draw_squares(p, ox, oy, sq)
+        if self.check_square is not None:
+            self._draw_check(p, ox, oy, sq)
         if self.best_uci:
             self._draw_arrow(p, ox, oy, sq)
         self._draw_pieces(p, ox, oy, sq)
@@ -136,14 +177,18 @@ class BoardWidget(QWidget):
         p.drawRoundedRect(QRectF(x, y, bar_w, bar_h), 4, 4)
 
         white_share = config.win_chance(self.eval_white_cp) / 100.0
+        # A barra acompanha a orientação do tabuleiro: quem está embaixo
+        # preenche a partir de baixo (convenção Lichess/Chess.com).
         if self.flipped:
-            top_share = 1.0 - white_share
-            top_color = QColor("#1a1a1a")
-            bottom_color = QColor("#f2f2f2")
-        else:
+            # pretas embaixo: as brancas (em cima) preenchem o topo
             top_share = white_share
             top_color = QColor("#f2f2f2")
             bottom_color = QColor("#1a1a1a")
+        else:
+            # brancas embaixo: as pretas ocupam o topo
+            top_share = 1.0 - white_share
+            top_color = QColor("#1a1a1a")
+            bottom_color = QColor("#f2f2f2")
 
         top_h = bar_h * top_share
         p.setBrush(top_color)
@@ -167,8 +212,8 @@ class BoardWidget(QWidget):
     def _eval_label(self) -> str:
         cp = self.eval_white_cp if not self.flipped else -self.eval_white_cp
         if abs(cp) >= config.MATE_SCORE - 100:
-            plies = config.MATE_SCORE - abs(cp)
-            n = max(1, (plies + 1) // 2)
+            # score(mate_score=...) já vem em LANCES, não em plies
+            n = max(1, config.MATE_SCORE - abs(cp))
             return ("M" if cp > 0 else "-M") + str(n)
         return f"{cp/100.0:+.1f}"
 
@@ -186,6 +231,30 @@ class BoardWidget(QWidget):
             p.setBrush(LAST_HL)
             for sq_idx in (self.last_move.from_square, self.last_move.to_square):
                 p.drawRect(self._square_rect(sq_idx, ox, oy, sq))
+
+    def _draw_check(self, p, ox, oy, sq):
+        """Halo vermelho em volta do rei: pulsando no cheque, fixo no mate."""
+        rect = self._square_rect(self.check_square, ox, oy, sq)
+        centro = rect.center()
+
+        if self.checkmate:
+            intensidade = 1.0
+        else:
+            intensidade = 0.55 + 0.45 * (0.5 + 0.5 * math.sin(self._phase))
+
+        raio = sq * (1.05 if self.checkmate else 0.95)
+        grad = QRadialGradient(centro, raio)
+        grad.setColorAt(0.0, QColor(255, 64, 64, int(215 * intensidade)))
+        grad.setColorAt(0.45, QColor(225, 30, 30, int(130 * intensidade)))
+        grad.setColorAt(1.0, QColor(180, 0, 0, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(grad))
+        p.drawEllipse(centro, raio, raio)
+
+        # contorno vermelho na casa do rei
+        p.setPen(QPen(QColor(255, 70, 70, int(235 * intensidade)), max(2.0, sq * 0.055)))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(rect.adjusted(1.5, 1.5, -1.5, -1.5), sq * 0.12, sq * 0.12)
 
     def _center(self, sq_idx, ox, oy, sq) -> QPointF:
         return self._square_rect(sq_idx, ox, oy, sq).center()

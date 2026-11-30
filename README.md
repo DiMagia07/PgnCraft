@@ -15,8 +15,11 @@ acertos de cada lado e salva tudo localmente em SQLite.
 - Porcentagem de acertos de brancas e pretas.
 - Tabuleiro interativo com navegação (⏮ ◀ ▶ ⏭, setas do teclado e clique na lista), destaque do último lance,
   selo da categoria sobre a peça, seta da melhor opção e barra de vantagem.
+- **Rei em cheque** com halo vermelho pulsando; no **xeque-mate** o destaque fica fixo.
+- **Sons** ao navegar (lance, captura, roque, promoção, cheque e mate), com botão **Som** para desligar.
 - Botão **Virar tabuleiro** (atalho `F`).
 - **Resumo** da partida e **Histórico** de análises salvas.
+- **Reanalisar** uma partida já salva com outra profundidade, sem criar duplicata.
 
 ## Como baixar e usar (Windows 10/11)
 
@@ -41,9 +44,11 @@ As análises e preferências ficam salvas localmente em `%APPDATA%\PgnCraft\` (`
 Nenhum dado é enviado pela internet — a única conexão é o download opcional do Stockfish.
 
 - **Profundidade da análise:** em `config.json`, a chave `analysis_depth` (padrão `14`) controla a profundidade
-  do motor. Valores maiores aumentam a precisão e o tempo de análise.
+  do motor. Valores maiores aumentam a precisão e o tempo de análise. Partidas já salvas mostram um aviso com a
+  profundidade usada e o botão **Reanalisar** para refazer com o valor atual.
 - As fórmulas de precisão e classificação são próprias e podem diferir um pouco das do Chess.com.
 - O aplicativo analisa **uma partida por vez**.
+- Os sons em `assets/sounds` são sintetizados pelo projeto (sem licença de terceiros) e podem ser desligados no botão **Som**.
 
 ## Rodar a partir do código-fonte
 
@@ -66,7 +71,7 @@ Para gerar o executável localmente:
 ```
 PgnCraft/
 ├── main.py            # ponto de entrada
-├── assets/            # ícone, logo e peças do tabuleiro (SVG)
+├── assets/            # ícone, logo, peças do tabuleiro (SVG) e sons (WAV)
 ├── pgncraft/          # leitura de PGN, motor, análise e banco de dados
 ├── ui/                # interface (PySide6)
 ├── tools/             # geração do ícone, download do Stockfish e build
@@ -75,4 +80,12 @@ PgnCraft/
 
 ## Licença
 
-[MIT](LICENSE). O motor Stockfish é baixado separadamente e distribuído sob a licença GPLv3.
+[MIT](LICENSE) para o código deste repositório. O motor Stockfish é baixado separadamente e
+distribuído sob a licença GPLv3.
+
+Componentes de terceiros usados pelo aplicativo:
+
+- **python-chess** (biblioteca `chess`) — GPLv3.
+- **PySide6 / Qt** — LGPLv3.
+- As peças do tabuleiro usam um conjunto SVG livre (Cburnett); confira a licença original
+  antes de redistribuir.

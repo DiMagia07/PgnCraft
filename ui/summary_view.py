@@ -1,4 +1,6 @@
 """Revisão da partida: precisão de cada lado e contagem por categoria."""
+import html
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
@@ -80,10 +82,12 @@ class SummaryView(QWidget):
 
     def load(self, ga):
         gd = ga.game
-        self.subtitle.setText(f"{gd.white} vs {gd.black}  ·  {gd.result}")
-        self.acc_white["name"].setText(f"\u2654  {gd.white}")
+        brancas = html.escape(gd.white)
+        pretas = html.escape(gd.black)
+        self.subtitle.setText(f"{html.escape(gd.white)} vs {html.escape(gd.black)}  ·  {gd.result}")
+        self.acc_white["name"].setText(f"\u2654  {brancas}")
         self.acc_white["num"].setText(f"{ga.precisao_brancas:.1f}%")
-        self.acc_black["name"].setText(f"{gd.black}  \u265a")
+        self.acc_black["name"].setText(f"{pretas}  \u265a")
         self.acc_black["num"].setText(f"{ga.precisao_pretas:.1f}%")
 
         while self.grid.count():
