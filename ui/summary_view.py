@@ -1,9 +1,10 @@
 """Revisão da partida: precisão de cada lado e contagem por categoria."""
 import html
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+    QVBoxLayout, QWidget,
 )
 
 from pgncraft import config
@@ -15,6 +16,7 @@ class SummaryView(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.ga = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(40, 32, 40, 28)
         outer.setSpacing(14)
@@ -31,6 +33,7 @@ class SummaryView(QWidget):
         card = QFrame()
         card.setObjectName("card")
         card.setMaximumWidth(620)
+        self.card = card
         cl = QVBoxLayout(card)
         cl.setContentsMargins(28, 22, 28, 22)
         cl.setSpacing(14)
@@ -64,6 +67,10 @@ class SummaryView(QWidget):
         back = QPushButton("\u2190  Voltar para a análise")
         back.clicked.connect(self.voltar.emit)
         outer.addWidget(back, 0, Qt.AlignCenter)
+        self.save_btn = QPushButton("\U0001F4BE  Salvar imagem do resumo")
+        self.save_btn.setObjectName("smallBtn")
+        self.save_btn.clicked.connect(self._salvar_imagem)
+        outer.addWidget(self.save_btn, 0, Qt.AlignCenter)
         outer.addStretch(1)
 
     def _acc_block(self, align):
@@ -81,6 +88,7 @@ class SummaryView(QWidget):
         return {"layout": lay, "name": name, "num": num}
 
     def load(self, ga):
+        self.ga = ga
         gd = ga.game
         brancas = html.escape(gd.white)
         pretas = html.escape(gd.black)
@@ -113,6 +121,25 @@ class SummaryView(QWidget):
             icon.setStyleSheet("background: transparent;")
             self.grid.addWidget(holder, r, 1, Qt.AlignCenter)
             self.grid.addWidget(self._count(contagem[key]["black"], info["cor"], Qt.AlignRight), r, 2)
+
+    def _salvar_imagem(self):
+        if not self.ga:
+            return
+        base = f"{self.ga.game.white}_vs_{self.ga.game.black}".replace(" ", "_")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Salvar resumo", f"resumo_{base}.png", "Imagem PNG (*.png)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        ok = self.card.grab().save(path)
+        self.save_btn.setText(
+            "\U0001F4BE  Imagem salva" if ok else "\U0001F4BE  Falhou ao salvar"
+        )
+        QTimer.singleShot(
+            1600, lambda: self.save_btn.setText("\U0001F4BE  Salvar imagem do resumo")
+        )
 
     @staticmethod
     def _count(n, color, align):

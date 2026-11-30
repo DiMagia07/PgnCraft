@@ -1,0 +1,48 @@
+name: Relatar um problema
+description: Algo não funcionou como esperado no PgnCraft.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por ajudar a melhorar o PgnCraft! Preencha o que souber.
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do PgnCraft
+      description: Aparece na barra lateral do aplicativo (ex. v1.2.0).
+      placeholder: v1.2.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows
+      placeholder: Windows 11 23H2
+  - type: textarea
+    id: passos
+    attributes:
+      label: Como reproduzir
+      description: O que você fez, o que esperava e o que aconteceu.
+      placeholder: |
+        1. Abri o PgnCraft
+        2. Colei um PGN do Chess.com
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (opcional)
+      description: >
+        Se o aplicativo mostrou "erro inesperado", anexe o arquivo
+        `%APPDATA%\PgnCraft\pgncraft.log`.
+      render: text
+  - type: checkboxes
+    id: stockfish
+    attributes:
+      label: Stockfish
+      options:
+        - label: O Stockfish foi baixado pelo próprio aplicativo
+        - label: Usei um stockfish.exe baixado manualmente

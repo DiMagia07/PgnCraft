@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS moves (
     segundo_cp INTEGER,
     e_mate INTEGER,
     e_forcado INTEGER,
-    e_recaptura INTEGER
+    e_recaptura INTEGER,
+    nota TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_moves_game ON moves(game_id, id);
@@ -63,8 +64,8 @@ _MOVE_INSERT = """
     INSERT INTO moves (
         game_id, numero, cor, san, uci, fen_antes, clock, timestamp,
         categoria, perda, precisao, eval_antes, eval_depois,
-        melhor_uci, melhor_san, segundo_cp, e_mate, e_forcado, e_recaptura
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        melhor_uci, melhor_san, segundo_cp, e_mate, e_forcado, e_recaptura, nota
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 """
 
 
@@ -105,6 +106,14 @@ class Database:
             if "engine_name" not in colunas:
                 self.conn.execute("ALTER TABLE games ADD COLUMN engine_name TEXT")
             self.conn.execute("PRAGMA user_version = 2")
+            version = 2
+
+        if version < 3:
+            # anotações do usuário por lance
+            colunas = {r["name"] for r in self.conn.execute("PRAGMA table_info(moves)")}
+            if "nota" not in colunas:
+                self.conn.execute("ALTER TABLE moves ADD COLUMN nota TEXT")
+            self.conn.execute("PRAGMA user_version = 3")
 
         self.conn.commit()
 
@@ -168,7 +177,14 @@ class Database:
         )
 
         with self.conn:  # transação: ou grava tudo, ou nada
+            notas = {}
             if existing is not None:
+                # reanalisar não pode apagar as anotações do usuário
+                for r in self.conn.execute(
+                    "SELECT numero, cor, nota FROM moves WHERE game_id = ?", (existing,)
+                ):
+                    if r["nota"]:
+                        notas[(r["numero"], r["cor"])] = r["nota"]
                 self.conn.execute("DELETE FROM moves WHERE game_id = ?", (existing,))
                 self.conn.execute(
                     """
@@ -220,6 +236,7 @@ class Database:
                         int(m.e_mate),
                         int(m.e_forcado),
                         int(m.e_recaptura),
+                        m.nota or notas.get((m.numero, m.cor), ""),
                     )
                     for m in ga.moves
                 ],
@@ -247,6 +264,14 @@ class Database:
         return self.conn.execute(
             "SELECT * FROM moves WHERE game_id = ? ORDER BY id", (game_id,)
         ).fetchall()
+
+    def set_move_note(self, game_id: int, numero: int, cor: str, nota: str) -> None:
+        """Grava a anotação do usuário em um lance (chave: partida+número+cor)."""
+        with self.conn:
+            self.conn.execute(
+                "UPDATE moves SET nota = ? WHERE game_id = ? AND numero = ? AND cor = ?",
+                (nota or "", game_id, numero, cor),
+            )
 
     def delete_game(self, game_id: int) -> None:
         with self.conn:
@@ -279,6 +304,7 @@ class Database:
                     e_mate=bool(r["e_mate"]),
                     e_forcado=bool(r["e_forcado"]),
                     e_recaptura=bool(r["e_recaptura"]),
+                    nota=r["nota"] or "",
                 )
             )
         ga = analyzer.GameAnalysis(game=gd, moves=moves)

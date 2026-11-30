@@ -1,7 +1,9 @@
-"""Thread de análise para não travar a interface."""
-from PySide6.QtCore import QThread, Signal
+"""Threads de trabalho para não travar a interface."""
+import threading
 
-from pgncraft import analyzer, engine, pgn_reader
+from PySide6.QtCore import QObject, QThread, Signal
+
+from pgncraft import analyzer, engine, pgn_reader, updates
 
 
 class AnalysisWorker(QThread):
@@ -64,5 +66,29 @@ class DownloadWorker(QThread):
             self.done.emit(path)
         except engine_setup.DownloadCancelled:
             pass
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
+
+
+class UpdateChecker(QObject):
+    """Consulta a última release em segundo plano (thread daemon: não segura o app).
+
+    Sinais são emitidos de uma thread Python; o Qt entrega na thread da
+    interface, então conectar direto na MainWindow é seguro.
+    """
+
+    found = Signal(str, str)   # (tag_name, html_url)
+    failed = Signal(str)
+
+    def start(self):
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        try:
+            dados = updates.latest_release()
+            self.found.emit(
+                str(dados.get("tag_name") or ""),
+                str(dados.get("html_url") or updates.RELEASES_URL),
+            )
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(str(exc))

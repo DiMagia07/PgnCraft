@@ -1,7 +1,7 @@
-"""Histórico: análises salvas, com busca."""
+"""Histórico: análises salvas, com busca, ordenação e estatísticas."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -26,10 +26,29 @@ class SavedView(QWidget):
         layout.addWidget(self.hint)
         layout.addSpacing(8)
 
+        row = QHBoxLayout()
+        row.setSpacing(8)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Buscar por jogador, data ou resultado...")
-        self.search.textChanged.connect(self._filter)
-        layout.addWidget(self.search)
+        self.search.setPlaceholderText("Buscar por jogador, data, resultado ou abertura...")
+        self.search.textChanged.connect(self._apply)
+        self.sort = QComboBox()
+        self.sort.setFocusPolicy(Qt.NoFocus)
+        self.sort.setToolTip("Ordenar o histórico")
+        for rotulo, chave in (
+            ("Mais recentes", "recentes"),
+            ("Mais antigas", "antigas"),
+            ("Maior precisão", "precisao"),
+            ("Jogador (A-Z)", "jogador"),
+        ):
+            self.sort.addItem(rotulo, chave)
+        self.sort.currentIndexChanged.connect(self._apply)
+        row.addWidget(self.search, 1)
+        row.addWidget(self.sort)
+        layout.addLayout(row)
+
+        self.stats = QLabel()
+        self.stats.setObjectName("hint")
+        layout.addWidget(self.stats)
 
         self.list = QListWidget()
         self.list.setObjectName("historyList")
@@ -53,33 +72,88 @@ class SavedView(QWidget):
         buttons.addStretch(1)
         layout.addLayout(buttons)
 
+    # ------------------------------------------------------------------ carga
+
     def load(self, games):
         self._games = [dict(g) for g in games]
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)
-        self._fill(self._games)
+        self._apply()
+
+    def _apply(self, *_):
+        jogos = list(self._games)
+        termo = self.search.text().strip().casefold()
+        if termo:
+            jogos = [g for g in jogos if termo in self._texto(g)]
+
+        modo = self.sort.currentData()
+        if modo == "antigas":
+            jogos.sort(key=lambda g: (g.get("created_at") or "", g["id"]))
+        elif modo == "precisao":
+            jogos.sort(
+                key=lambda g: max(
+                    g.get("precisao_brancas") or 0.0, g.get("precisao_pretas") or 0.0
+                ),
+                reverse=True,
+            )
+        elif modo == "jogador":
+            jogos.sort(
+                key=lambda g: (
+                    str(g.get("white") or "").casefold(),
+                    str(g.get("black") or "").casefold(),
+                )
+            )
+        else:  # recentes
+            jogos.sort(key=lambda g: (g.get("created_at") or "", g["id"]), reverse=True)
+
+        self._atualizar_stats(jogos)
+        self._fill(jogos)
+
+    @staticmethod
+    def _texto(g) -> str:
+        return " ".join(
+            str(g.get(k) or "") for k in ("white", "black", "date", "result", "eco")
+        ).casefold()
+
+    def _atualizar_stats(self, jogos):
+        if not jogos:
+            self.stats.setText("")
+            return
+        valores = []
+        for g in jogos:
+            for k in ("precisao_brancas", "precisao_pretas"):
+                v = g.get(k)
+                if v is not None:
+                    valores.append(float(v))
+        media = f" · precisão média {sum(valores) / len(valores):.1f}%" if valores else ""
+        n = len(jogos)
+        self.stats.setText(f"{n} partida{'s' if n != 1 else ''}{media}")
+
+    # ------------------------------------------------------------------ lista
 
     def _fill(self, games):
         self.list.clear()
         for g in games:
             elo_w = f" ({g['white_elo']})" if g.get("white_elo") else ""
             elo_b = f" ({g['black_elo']})" if g.get("black_elo") else ""
+            pb = g.get("precisao_brancas")
+            pp = g.get("precisao_pretas")
+            acertos = (
+                f"acertos {pb:.0f}% × {pp:.0f}%" if pb is not None and pp is not None else None
+            )
             line2 = " · ".join(
-                x for x in (
-                    g.get("date"), g.get("result"),
-                    f"acertos {g['precisao_brancas']:.0f}% × {g['precisao_pretas']:.0f}%",
-                ) if x and x != "?"
+                x for x in (g.get("date"), g.get("result"), acertos) if x and x != "?"
             )
             item = QListWidgetItem(f"{g['white']}{elo_w}  vs  {g['black']}{elo_b}\n{line2}")
             item.setData(Qt.UserRole, g["id"])
             self.list.addItem(item)
+
         tem = self.list.count() > 0
         if tem:
             self.empty.hide()
         else:
-            buscando = bool(self.search.text().strip())
-            if buscando and self._games:
+            if self.search.text().strip() and self._games:
                 self.empty.setText("Nenhuma partida encontrada para essa busca.")
             else:
                 self.empty.setText(
@@ -90,15 +164,7 @@ class SavedView(QWidget):
         if tem:
             self.list.setCurrentRow(0)
 
-    def _filter(self, text):
-        t = text.strip().casefold()
-        if not t:
-            self._fill(self._games)
-            return
-        self._fill([
-            g for g in self._games
-            if t in " ".join(str(g.get(k) or "") for k in ("white", "black", "date", "result", "eco")).casefold()
-        ])
+    # ----------------------------------------------------------------- ações
 
     def _on_double_click(self, item):
         self.abrir.emit(item.data(Qt.UserRole))

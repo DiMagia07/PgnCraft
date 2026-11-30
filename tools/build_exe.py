@@ -93,9 +93,42 @@ def criar_zip() -> str:
     return caminho
 
 
+def _achar_iscc() -> str | None:
+    """Procura o compilador do Inno Setup (opcional)."""
+    for p in (
+        shutil.which("iscc"),
+        r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+        r"C:\Program Files\Inno Setup 6\ISCC.exe",
+    ):
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def criar_instalador(versao: str) -> str | None:
+    """Compila tools/installer.iss, se o Inno Setup estiver instalado."""
+    iscc = _achar_iscc()
+    if iscc is None:
+        print(
+            "\nInno Setup não encontrado. Para gerar o instalador, instale o "
+            "Inno Setup 6 (https://jrsoftware.org/isdl.php) e rode:\n"
+            f"    iscc /DMyAppVersion={versao} tools\\installer.iss"
+        )
+        return None
+    subprocess.check_call(
+        [iscc, f"/DMyAppVersion={versao}", os.path.join(ROOT, "tools", "installer.iss")]
+    )
+    caminho = os.path.join(ROOT, "dist", f"PgnCraft-Setup-{versao}.exe")
+    return caminho if os.path.isfile(caminho) else None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Gera o executável do PgnCraft.")
     ap.add_argument("--zip", action="store_true", help="também gera o .zip da release")
+    ap.add_argument(
+        "--installer", action="store_true",
+        help="também compila o instalador (precisa do Inno Setup 6)",
+    )
     args = ap.parse_args()
 
     v = versao()
@@ -118,6 +151,12 @@ def main() -> int:
         caminho = criar_zip()
         tamanho = os.path.getsize(caminho) / 1024 / 1024
         print(f"\nzip: {caminho} ({tamanho:.1f} MB)")
+
+    if args.installer:
+        setup = criar_instalador(v)
+        if setup:
+            tamanho = os.path.getsize(setup) / 1024 / 1024
+            print(f"\ninstalador: {setup} ({tamanho:.1f} MB)")
 
     print(f"\nPronto! Abra {os.path.join(DIST, 'PgnCraft.exe')}")
     return 0

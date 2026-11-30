@@ -196,4 +196,15 @@ QProgressBar {{
     border-radius: 6px; text-align: center; height: 14px;
 }}
 QProgressBar::chunk {{ background-color: {ACCENT_HI}; border-radius: 5px; }}
+
+/* ---- menus (Exportar, etc.) ---- */
+QMenu {{
+    background-color: {PANEL};
+    border: 1px solid {BORDER};
+    border-radius: 8px;
+    padding: 6px;
+}}
+QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
+QMenu::item:selected {{ background-color: {PANEL_2}; }}
+QMenu::separator {{ height: 1px; background: {BORDER}; margin: 4px 8px; }}
 """

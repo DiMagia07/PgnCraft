@@ -27,6 +27,7 @@ class MoveAnalysis:
     e_mate: bool = False
     e_forcado: bool = False
     e_recaptura: bool = False
+    nota: str = ""               # anotação do usuário para este lance
 
     @property
     def jogou_o_melhor(self) -> bool:

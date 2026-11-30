@@ -19,6 +19,7 @@ class ImportView(QWidget):
         super().__init__(parent)
         self.config_store = config_store
         self.gd = None
+        self.gds = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(40, 32, 40, 28)
@@ -26,7 +27,10 @@ class ImportView(QWidget):
 
         title = QLabel("Nova partida")
         title.setObjectName("pageTitle")
-        subtitle = QLabel("Cole o PGN exportado do Chess.com (com ou sem tempo dos lances) ou abra um arquivo.")
+        subtitle = QLabel(
+            "Cole o PGN exportado do Chess.com (com ou sem tempo dos lances) ou abra um "
+            "arquivo. Pode conter várias partidas."
+        )
         subtitle.setObjectName("pageSub")
         outer.addWidget(title)
         outer.addWidget(subtitle)
@@ -97,6 +101,7 @@ class ImportView(QWidget):
         self.error_label.setText("")
         self.card.hide()
         self.gd = None
+        self.gds = []
 
     def _colar(self):
         from PySide6.QtWidgets import QApplication
@@ -129,45 +134,71 @@ class ImportView(QWidget):
     def _validar(self):
         text = self.pgn_edit.toPlainText()
         self.gd = None
+        self.gds = []
         if not text.strip():
             self.error_label.setText("")
             self.card.hide()
             return
         try:
-            gd = pgn_reader.parse_pgn(text)
+            gds = pgn_reader.parse_pgn_games(text)
         except pgn_reader.PgnError as e:
             self.error_label.setText(str(e))
             self.card.hide()
             return
-        self.gd = gd
+        self.gds = gds
+        self.gd = gds[0]
         self.error_label.setText("")
 
-        h = gd.headers
-        brancas = html.escape(gd.white)
-        pretas = html.escape(gd.black)
-        det = [f"<b style='font-size:15px'>{brancas}</b> vs <b style='font-size:15px'>{pretas}</b>"]
-        extras = [
-            html.escape(str(x))
-            for x in (h.get("Date"), gd.result, f"{len(gd.moves)} lances")
-            if x and x != "?"
-        ]
-        det.append(f"<span style='color:{theme.MUTED}'>{' · '.join(extras)}</span>")
-        self.lbl_game.setText("<br>".join(det))
-
-        self.player_combo.clear()
-        self.player_combo.addItem(f"{gd.white}  (Brancas)", gd.white)
-        self.player_combo.addItem(f"{gd.black}  (Pretas)", gd.black)
-        side = side_of(gd, self.config_store.get("player_name", ""))
-        self.player_combo.setCurrentIndex(1 if side == "black" else 0)
+        if len(gds) == 1:
+            gd = gds[0]
+            h = gd.headers
+            brancas = html.escape(gd.white)
+            pretas = html.escape(gd.black)
+            det = [
+                f"<b style='font-size:15px'>{brancas}</b> vs "
+                f"<b style='font-size:15px'>{pretas}</b>"
+            ]
+            extras = [
+                html.escape(str(x))
+                for x in (h.get("Date"), gd.result, f"{len(gd.moves)} lances")
+                if x and x != "?"
+            ]
+            det.append(f"<span style='color:{theme.MUTED}'>{' · '.join(extras)}</span>")
+            self.lbl_game.setText("<br>".join(det))
+            self.analyze_btn.setText("Analisar partida  \u25b6")
+            self.player_combo.clear()
+            self.player_combo.addItem(f"{gd.white}  (Brancas)", gd.white)
+            self.player_combo.addItem(f"{gd.black}  (Pretas)", gd.black)
+            side = side_of(gd, self.config_store.get("player_name", ""))
+            self.player_combo.setCurrentIndex(1 if side == "black" else 0)
+        else:
+            self.lbl_game.setText(
+                f"<b style='font-size:15px'>{len(gds)} partidas detectadas</b><br>"
+                f"<span style='color:{theme.MUTED}'>"
+                f"{html.escape(gds[0].white)} vs {html.escape(gds[0].black)} … "
+                f"{html.escape(gds[-1].white)} vs {html.escape(gds[-1].black)}</span>"
+            )
+            self.analyze_btn.setText(f"Analisar todas ({len(gds)})  \u25b6")
+            self.player_combo.clear()
+            nomes = []
+            for g in gds:
+                for n in (g.white, g.black):
+                    if n and n != "?" and n not in nomes:
+                        nomes.append(n)
+            for n in nomes:
+                self.player_combo.addItem(n, n)
+            i = self.player_combo.findData(self.config_store.get("player_name", ""))
+            self.player_combo.setCurrentIndex(max(0, i))
         self.card.show()
 
     def _analisar(self):
-        if self.gd is None:
+        if not self.gds:
             self._validar()
-        if self.gd is None:
+        if not self.gds:
             if not self.error_label.text():
                 self.error_label.setText("Cole um PGN ou abra um arquivo primeiro.")
             return
         nome = self.player_combo.currentData() or ""
         self.config_store.set("player_name", nome)
-        self.analisar.emit(self.gd, nome)
+        alvo = self.gds if len(self.gds) > 1 else self.gds[0]
+        self.analisar.emit(alvo, nome)

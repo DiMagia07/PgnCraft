@@ -72,6 +72,47 @@ def _read_all(text: str) -> list:
     return games
 
 
+def _to_game_data(game, pgn_text: str | None = None) -> GameData:
+    """Converte um jogo do python-chess no GameData usado pelo app."""
+    headers = dict(game.headers)
+    white = headers.get("White", "?").strip() or "?"
+    black = headers.get("Black", "?").strip() or "?"
+    result = headers.get("Result", "*").strip() or "*"
+
+    moves: list[MoveInfo] = []
+    board = game.board()
+    numero = 1
+    for node in game.mainline():
+        san = node.san()
+        uci = node.uci()
+        color = "white" if board.turn == chess.WHITE else "black"
+        clock = node.clock()
+        timestamp = _extract_timestamp(node.comment)
+        moves.append(
+            MoveInfo(
+                numero=numero,
+                cor=color,
+                san=san,
+                uci=uci,
+                clock=clock,
+                timestamp=timestamp,
+            )
+        )
+        if color == "black":
+            numero += 1
+        board = node.board()
+
+    return GameData(
+        headers=headers,
+        white=white,
+        black=black,
+        result=result,
+        moves=moves,
+        final_fen=board.fen(),
+        pgn=pgn_text if pgn_text is not None else str(game),
+    )
+
+
 def parse_pgn(text: str) -> GameData:
     """Interpreta o texto PGN. Levanta PgnError se for inválido."""
     if not text or not text.strip():
@@ -117,45 +158,55 @@ def parse_pgn(text: str) -> GameData:
             "Verifique se o texto foi exportado pelo Chess.com."
         )
 
-    headers = dict(game.headers)
-    white = headers.get("White", "?").strip() or "?"
-    black = headers.get("Black", "?").strip() or "?"
-    result = headers.get("Result", "*").strip() or "*"
+    return _to_game_data(game, raw)
 
-    moves: list[MoveInfo] = []
-    board = game.board()
-    numero = 1
-    for node in game.mainline():
-        san = node.san()
-        uci = node.uci()
-        color = "white" if board.turn == chess.WHITE else "black"
-        clock = node.clock()
-        timestamp = _extract_timestamp(node.comment)
-        moves.append(
-            MoveInfo(
-                numero=numero,
-                cor=color,
-                san=san,
-                uci=uci,
-                clock=clock,
-                timestamp=timestamp,
+
+def parse_pgn_games(text: str) -> list[GameData]:
+    """Interpreta uma ou mais partidas do mesmo texto.
+
+    Diferente de parse_pgn (que exige exatamente uma), aceita arquivos com
+    várias partidas e devolve só as válidas. Levanta PgnError se nenhuma
+    puder ser lida.
+    """
+    if not text or not text.strip():
+        raise PgnError("O PGN está vazio. Cole o texto da partida ou abra um arquivo.")
+
+    raw = text.strip()
+    candidatos = [raw]
+    partes = re.split(r"\n\s*\n", raw, maxsplit=1)
+    if len(partes) == 2:
+        candidatos.append(partes[0] + "\n\n" + _clean_movetext(partes[1]))
+
+    melhor: list[GameData] = []
+    erro_lance = None
+    for candidato in candidatos:
+        jogos = [g for g in _read_all(candidato) if g.headers or g.next() is not None]
+        validos = []
+        for g in jogos:
+            if g.errors:
+                erro_lance = str(g.errors[0])
+                continue
+            if g.next() is None:
+                continue
+            validos.append(_to_game_data(g))
+        if len(validos) > len(melhor):
+            melhor = validos
+        if melhor:
+            break
+
+    if not melhor:
+        if erro_lance:
+            m = re.search(r"san: '([^']+)'", erro_lance)
+            lance = f" ({m.group(1)})" if m else ""
+            raise PgnError(
+                f"PGN inválido: há um lance ilegal ou mal escrito{lance}. "
+                "Confira o texto da partida."
             )
+        raise PgnError(
+            "PGN inválido: não encontrei nenhum lance. "
+            "Verifique se o texto foi exportado pelo Chess.com."
         )
-        if color == "black":
-            numero += 1
-        board = node.board()
-
-    final_fen = board.fen()
-
-    return GameData(
-        headers=headers,
-        white=white,
-        black=black,
-        result=result,
-        moves=moves,
-        final_fen=final_fen,
-        pgn=raw,
-    )
+    return melhor
 
 
 def game_signature(gd: GameData) -> str:

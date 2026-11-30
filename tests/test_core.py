@@ -14,7 +14,7 @@ import unittest
 
 import chess
 
-from pgncraft import analyzer, config, database, pgn_reader
+from pgncraft import analyzer, config, database, pgn_reader, updates
 
 try:
     from ui import sounds
@@ -63,6 +63,15 @@ class TestPgnReader(unittest.TestCase):
     def test_rejeita_texto_vazio(self):
         with self.assertRaises(pgn_reader.PgnError):
             pgn_reader.parse_pgn("   \n  ")
+
+    def test_le_varias_partidas_de_uma_vez(self):
+        texto = _pgn("game3.pgn") + "\n\n" + _pgn("game1.pgn")
+        with self.assertRaises(pgn_reader.PgnError):
+            pgn_reader.parse_pgn(texto)          # uma por vez continua exigido
+        gds = pgn_reader.parse_pgn_games(texto)
+        self.assertEqual(len(gds), 2)
+        self.assertTrue(all(g.moves for g in gds))
+        self.assertNotEqual(gds[0].white, gds[1].white)
 
     def test_assinatura_ignora_relogio(self):
         original = pgn_reader.parse_pgn(_pgn("game3.pgn"))
@@ -157,6 +166,20 @@ class TestBanco(unittest.TestCase):
         db.delete_game(gid)
         self.assertEqual(db.conn.execute("SELECT COUNT(*) FROM moves").fetchone()[0], 0)
 
+    def test_anotacao_do_lance_sobrevive_a_reanalise(self):
+        db = database.Database(self.caminho)
+        self.addCleanup(db.close)
+        ga = _analise(self.gd)
+        gid = db.save_game(self.gd, ga, depth=14, engine_name="Stockfish 17")
+
+        primeiro = ga.moves[0]
+        db.set_move_note(gid, primeiro.numero, primeiro.cor, "saída sólida")
+        self.assertEqual(db.load_analysis(gid).moves[0].nota, "saída sólida")
+
+        # reanalisar troca os lances, mas a anotação do usuário fica
+        db.save_game(self.gd, ga, depth=20, replace=True)
+        self.assertEqual(db.load_analysis(gid).moves[0].nota, "saída sólida")
+
     def test_migra_banco_da_versao_antiga(self):
         c = sqlite3.connect(self.caminho)
         c.executescript(
@@ -185,9 +208,23 @@ class TestBanco(unittest.TestCase):
         colunas = {r["name"] for r in db.conn.execute("PRAGMA table_info(games)")}
         self.assertIn("analysis_depth", colunas)
         self.assertIn("engine_name", colunas)
-        self.assertEqual(db.conn.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertEqual(db.conn.execute("PRAGMA user_version").fetchone()[0], 3)
         # o lance órfão (partida 999) é removido na migração
         self.assertEqual(db.conn.execute("SELECT COUNT(*) FROM moves").fetchone()[0], 0)
+
+
+class TestAtualizacoes(unittest.TestCase):
+    def test_versao_aceita_prefixo_e_sufixo(self):
+        self.assertEqual(updates.parse_version("v1.2.0"), (1, 2, 0))
+        self.assertEqual(updates.parse_version("1.2"), (1, 2))
+        self.assertEqual(updates.parse_version("v1.2.0-beta"), (1, 2, 0))
+
+    def test_compara_versoes(self):
+        self.assertTrue(updates.is_newer("v1.2.0", "1.1.0"))
+        self.assertTrue(updates.is_newer("v1.1.1", "1.1.0"))
+        self.assertFalse(updates.is_newer("v1.1.0", "1.1.0"))
+        self.assertFalse(updates.is_newer("v1.0.9", "1.1.0"))
+        self.assertFalse(updates.is_newer("", "1.1.0"))
 
 
 @unittest.skipIf(sounds is None, "PySide6 não instalado")

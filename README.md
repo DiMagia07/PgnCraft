@@ -10,16 +10,22 @@ acertos de cada lado e salva tudo localmente em SQLite.
 ## Recursos
 
 - Importa PGN colando o texto ou abrindo arquivo `.pgn` (com ou sem marcação de tempo `%clk`/`%timestamp`).
+- **Várias partidas de uma vez**: um arquivo com o histórico do Chess.com é analisado em lote (as já salvas são puladas).
 - Escolha qual jogador você é na partida — o tabuleiro já abre do seu lado.
+- **Profundidade ajustável** na própria tela de análise (10 a 20), sem editar arquivo de configuração.
 - 6 categorias de lance: **!! Brilhante** · **! Excelente** · **★ Melhor** · **✓ Bom** · **? Erro** · **?? Colapso**.
 - Porcentagem de acertos de brancas e pretas.
 - Tabuleiro interativo com navegação (⏮ ◀ ▶ ⏭, setas do teclado e clique na lista), destaque do último lance,
   selo da categoria sobre a peça, seta da melhor opção e barra de vantagem.
+- **Gráfico de avaliação** clicável abaixo do tabuleiro: mostra a virada da partida lance a lance.
 - **Rei em cheque** com halo vermelho pulsando; no **xeque-mate** o destaque fica fixo.
 - **Sons** ao navegar (lance, captura, roque, promoção, cheque e mate), com botão **Som** para desligar.
 - Botão **Virar tabuleiro** (atalho `F`).
-- **Resumo** da partida e **Histórico** de análises salvas.
-- **Reanalisar** uma partida já salva com outra profundidade, sem criar duplicata.
+- **Anotações por lance**, salvas junto com a análise.
+- **Exportar**: copiar o PGN, copiar o FEN da posição e salvar o tabuleiro ou o resumo como imagem PNG.
+- **Resumo** da partida e **Histórico** com busca, ordenação e estatísticas (partidas e precisão média).
+- **Reanalisar** uma partida já salva com outra profundidade, sem criar duplicata e sem perder as anotações.
+- Aviso discreto quando há uma **versão nova** publicada, e **log de erros** em `%APPDATA%\PgnCraft\pgncraft.log`.
 
 ## Como baixar e usar (Windows 10/11)
 
@@ -33,21 +39,22 @@ para a pasta `engine\`. Se preferir, baixe em <https://stockfishchess.org/downlo
 
 ### Passo a passo no aplicativo
 
-1. Em **Nova partida**, cole o PGN ou clique em **Abrir arquivo .pgn**.
-2. Selecione quem é você na partida e clique em **Analisar partida**.
-3. Navegue pelos lances e use **Virar tabuleiro** quando quiser.
-4. Veja o **Resumo** ou reabra partidas anteriores em **Histórico**.
+1. Em **Nova partida**, cole o PGN ou clique em **Abrir arquivo .pgn** (pode conter várias partidas).
+2. Selecione quem é você na partida e clique em **Analisar partida** (ou **Analisar todas**).
+3. Navegue pelos lances, use **Virar tabuleiro** quando quiser e anote o que achar importante.
+4. Veja o **Resumo**, exporte o PGN/FEN/imagem ou reabra partidas anteriores em **Histórico**.
 
 ## Onde ficam os dados
 
-As análises e preferências ficam salvas localmente em `%APPDATA%\PgnCraft\` (`pgncraft.db` e `config.json`).
-Nenhum dado é enviado pela internet — a única conexão é o download opcional do Stockfish.
+As análises e preferências ficam salvas localmente em `%APPDATA%\PgnCraft\` (`pgncraft.db`, `config.json`
+e `pgncraft.log`).
+Nenhum dado seu é enviado pela internet — as únicas conexões são o download opcional do Stockfish e a
+consulta pública de versão no GitHub (que pode ser desligada com `"check_updates": false` no `config.json`).
 
-- **Profundidade da análise:** em `config.json`, a chave `analysis_depth` (padrão `14`) controla a profundidade
-  do motor. Valores maiores aumentam a precisão e o tempo de análise. Partidas já salvas mostram um aviso com a
-  profundidade usada e o botão **Reanalisar** para refazer com o valor atual.
+- **Profundidade da análise:** escolhida na tela de análise (10 a 20; padrão `14`) e salva em `config.json`.
+  Valores maiores aumentam a precisão e o tempo. Partidas já salvas mostram um aviso com a profundidade usada
+  e o botão **Reanalisar** para refazer com o valor atual.
 - As fórmulas de precisão e classificação são próprias e podem diferir um pouco das do Chess.com.
-- O aplicativo analisa **uma partida por vez**.
 - Os sons em `assets/sounds` são sintetizados pelo projeto (sem licença de terceiros) e podem ser desligados no botão **Som**.
 
 ## Rodar a partir do código-fonte

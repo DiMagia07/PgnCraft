@@ -2,16 +2,18 @@
 import html
 
 import chess
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-    QPushButton, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+    QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton,
+    QVBoxLayout, QWidget,
 )
 
 from pgncraft import config
 from . import sounds, theme
 from .board_widget import BoardWidget
+from .eval_graph import EvalGraph
 
 
 def side_of(game, name: str) -> str | None:
@@ -42,6 +44,8 @@ class AnalysisView(QWidget):
     ver_resumo = Signal()
     jogador_escolhido = Signal(str)
     reanalisar = Signal()
+    nota_alterada = Signal(int, str)      # (índice do lance, texto)
+    profundidade_mudou = Signal(int)
 
     def __init__(self, config_store, parent=None):
         super().__init__(parent)
@@ -51,6 +55,7 @@ class AnalysisView(QWidget):
         self.idx = -1
         self.positions = []     # FEN após cada lance; positions[0] = início
         self.eval_white = []    # avaliação (brancas) alinhada com positions
+        self._nota_idx = None   # lance a que o texto da caixa de nota se refere
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -102,6 +107,10 @@ class AnalysisView(QWidget):
         self.board = BoardWidget()
         center.addWidget(self.board, 1)
 
+        self.graph = EvalGraph()
+        self.graph.clicado.connect(lambda i: self._go(i - 1))
+        center.addWidget(self.graph)
+
         nav = QHBoxLayout()
         nav.setSpacing(8)
         nav.addStretch(1)
@@ -118,6 +127,16 @@ class AnalysisView(QWidget):
             b.clicked.connect(slot)
             nav.addWidget(b)
         nav.addStretch(1)
+
+        self.export_btn = QPushButton("Exportar")
+        self.export_btn.setObjectName("smallBtn")
+        self.export_btn.setFocusPolicy(Qt.NoFocus)
+        menu = QMenu(self.export_btn)
+        menu.addAction("Copiar PGN", self._copiar_pgn)
+        menu.addAction("Copiar FEN da posição", self._copiar_fen)
+        menu.addAction("Salvar tabuleiro (PNG)", self._salvar_tabuleiro)
+        self.export_btn.setMenu(menu)
+        nav.addWidget(self.export_btn)
 
         self.sound_btn = QPushButton("Som")
         self.sound_btn.setObjectName("smallBtn")
@@ -164,6 +183,29 @@ class AnalysisView(QWidget):
         self.player_combo.activated.connect(self._on_player_chosen)
         sl.addWidget(self.player_combo)
 
+        lbl_prof = QLabel("PROFUNDIDADE")
+        lbl_prof.setObjectName("sectionTitle")
+        sl.addSpacing(6)
+        sl.addWidget(lbl_prof)
+        self.depth_combo = QComboBox()
+        self.depth_combo.setFocusPolicy(Qt.NoFocus)
+        self.depth_combo.setToolTip(
+            "Profundidade da análise. Mais alto = mais preciso (e mais lento)."
+        )
+        for d in (10, 12, 14, 16, 18, 20):
+            rotulo = f"{d}" + ("  (padrão)" if d == config.DEFAULT_ANALYSIS_DEPTH else "")
+            self.depth_combo.addItem(rotulo, d)
+        try:
+            atual = int(self.config_store.get("analysis_depth", config.DEFAULT_ANALYSIS_DEPTH))
+        except (TypeError, ValueError):
+            atual = config.DEFAULT_ANALYSIS_DEPTH
+        pos = self.depth_combo.findData(atual)
+        if pos < 0:
+            pos = self.depth_combo.findData(config.DEFAULT_ANALYSIS_DEPTH)
+        self.depth_combo.setCurrentIndex(max(0, pos))
+        self.depth_combo.currentIndexChanged.connect(self._on_depth)
+        sl.addWidget(self.depth_combo)
+
         lbl2 = QLabel("LANCES")
         lbl2.setObjectName("sectionTitle")
         sl.addSpacing(6)
@@ -175,6 +217,20 @@ class AnalysisView(QWidget):
         self.move_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sl.addWidget(self.move_list, 1)
 
+        lbl_nota = QLabel("NOTA DESTE LANCE")
+        lbl_nota.setObjectName("sectionTitle")
+        sl.addWidget(lbl_nota)
+        self.nota_edit = QPlainTextEdit()
+        self.nota_edit.setFixedHeight(62)
+        self.nota_edit.setPlaceholderText("Anote algo sobre este lance...")
+        self.nota_edit.setEnabled(False)
+        self._nota_timer = QTimer(self)
+        self._nota_timer.setSingleShot(True)
+        self._nota_timer.setInterval(600)
+        self._nota_timer.timeout.connect(self._salvar_nota)
+        self.nota_edit.textChanged.connect(self._nota_timer.start)
+        sl.addWidget(self.nota_edit)
+
         self.flip_btn = QPushButton("\u21c5  Virar tabuleiro")
         self.flip_btn.setFocusPolicy(Qt.NoFocus)
         self.flip_btn.clicked.connect(self._flip)
@@ -182,7 +238,7 @@ class AnalysisView(QWidget):
         self.summary_btn = QPushButton("Ver resumo da partida")
         self.summary_btn.setObjectName("primaryBtn")
         self.summary_btn.setFocusPolicy(Qt.NoFocus)
-        self.summary_btn.clicked.connect(self.ver_resumo.emit)
+        self.summary_btn.clicked.connect(self._ir_resumo)
         sl.addWidget(self.summary_btn)
         body.addWidget(side, 0)
 
@@ -207,6 +263,9 @@ class AnalysisView(QWidget):
     # ------------------------------------------------------------------ carga
 
     def load(self, ga, player_name: str = ""):
+        # grava uma anotação que ainda estava sendo digitada, antes de trocar de partida
+        self.flush_note()
+        self._nota_idx = None
         self.ga = ga
         gd = ga.game
         board = chess.Board()
@@ -218,6 +277,8 @@ class AnalysisView(QWidget):
             board.push_uci(m.uci)
             self.positions.append(board.fen())
             self.eval_white.append(m.eval_depois if m.cor == "white" else -m.eval_depois)
+
+        self.graph.set_data(self.eval_white, 0)
 
         # jogadores (cabeçalho e seletor)
         def elo(key):
@@ -385,3 +446,80 @@ class AnalysisView(QWidget):
         if self.idx >= 0:
             self.move_list.scrollToItem(self.move_list.item(self.idx))
         self.move_list.blockSignals(False)
+
+        # anotação e marcador do gráfico
+        self._nota_timer.stop()
+        if self._nota_idx is not None and self._nota_idx != self.idx:
+            self._salvar_nota(self._nota_idx)   # não perde o que estava digitado
+        self.nota_edit.blockSignals(True)
+        self.nota_edit.setPlainText(self.ga.moves[self.idx].nota if self.idx >= 0 else "")
+        self.nota_edit.blockSignals(False)
+        self.nota_edit.setEnabled(self.idx >= 0)
+        self._nota_idx = self.idx if self.idx >= 0 else None
+        self.graph.set_idx(self.idx + 1)
+
+    # ------------------------------------------------------- anotações/extras
+
+    def flush_note(self):
+        """Grava agora a anotação pendente (troca de partida, resumo, fechar app)."""
+        if not self.ga:
+            return
+        self._nota_timer.stop()
+        self._salvar_nota()
+
+    def _salvar_nota(self, idx=None):
+        if not self.ga:
+            return
+        if idx is None:
+            idx = self._nota_idx if self._nota_idx is not None else self.idx
+        if not (0 <= idx < len(self.ga.moves)):
+            return
+        texto = self.nota_edit.toPlainText().strip()
+        m = self.ga.moves[idx]
+        if texto != m.nota:
+            m.nota = texto
+            self.nota_alterada.emit(idx, texto)
+
+    def _on_depth(self, index: int):
+        valor = self.depth_combo.itemData(index)
+        if valor:
+            self.config_store.set("analysis_depth", int(valor))
+            self.profundidade_mudou.emit(int(valor))
+
+    def _ir_resumo(self):
+        self.flush_note()
+        self.ver_resumo.emit()
+
+    # --------------------------------------------------------------- exportar
+
+    def _copiar_pgn(self):
+        if not self.ga:
+            return
+        QApplication.clipboard().setText(self.ga.game.pgn)
+        self._piscar("PGN copiado")
+
+    def _copiar_fen(self):
+        if not self.ga:
+            return
+        QApplication.clipboard().setText(self.positions[self.idx + 1])
+        self._piscar("FEN copiado")
+
+    def _salvar_tabuleiro(self):
+        if not self.ga:
+            return
+        base = f"{self.ga.game.white}_vs_{self.ga.game.black}".replace(" ", "_")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Salvar tabuleiro", f"{base}.png", "Imagem PNG (*.png)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        if self.board.grab().save(path):
+            self._piscar("Imagem salva")
+        else:
+            self._piscar("Falhou ao salvar")
+
+    def _piscar(self, texto: str):
+        self.export_btn.setText(texto)
+        QTimer.singleShot(1600, lambda: self.export_btn.setText("Exportar"))

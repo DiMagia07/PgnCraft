@@ -1,18 +1,18 @@
 """Janela principal: barra lateral + telas (nova partida, histórico, análise, resumo)."""
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QProgressDialog, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from pgncraft import __version__, config, database, pgn_reader
+from pgncraft import __version__, config, database, pgn_reader, updates
 from . import theme
 from .analysis_view import AnalysisView
 from .import_view import ImportView
 from .saved_view import SavedView
 from .summary_view import SummaryView
-from .worker import AnalysisWorker, DownloadWorker
+from .worker import AnalysisWorker, DownloadWorker, UpdateChecker
 
 PAGE_IMPORT, PAGE_SAVED, PAGE_ANALYSIS, PAGE_SUMMARY = range(4)
 
@@ -31,6 +31,16 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.progress = None
         self.current_ga = None
+        self.current_game_id = None
+        self._fila = []
+        self._fila_player = ""
+        self._fila_force = False
+        self._fila_total = 0
+        self._fila_partida = 0
+        self._fila_erros = []
+        self._update_checker = None
+        self._update_url = ""
+        self._last_worker = None
 
         central = QWidget()
         root = QHBoxLayout(central)
@@ -54,6 +64,7 @@ class MainWindow(QMainWindow):
         self.saved_view.excluir.connect(self._delete_saved)
         self.analysis_view.ver_resumo.connect(lambda: self._goto(PAGE_SUMMARY))
         self.analysis_view.reanalisar.connect(self._reanalisar)
+        self.analysis_view.nota_alterada.connect(self._on_note)
         self.analysis_view.jogador_escolhido.connect(
             lambda n: self.config_store.set("player_name", n)
         )
@@ -63,6 +74,7 @@ class MainWindow(QMainWindow):
         self.dl_worker = None
         if not self.stockfish_path:
             QTimer.singleShot(500, self._offer_download)
+        QTimer.singleShot(2500, self._checar_atualizacao)
 
     # ------------------------------------------------------------ barra lateral
 
@@ -183,6 +195,8 @@ class MainWindow(QMainWindow):
         self.dl_worker.start()
 
     def _goto(self, page: int):
+        if self.stack.currentIndex() == PAGE_ANALYSIS and page != PAGE_ANALYSIS:
+            self.analysis_view.flush_note()   # não perde o que estava digitando
         if page == PAGE_SAVED:
             self.saved_view.load(self.db.list_games())
         elif page == PAGE_SUMMARY and self.current_ga:
@@ -191,10 +205,13 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(page)
         self.nav_buttons[page].setChecked(True)
 
-    def _show_analysis(self, ga, cache_info=None):
-        self.current_ga = ga
+    def _show_analysis(self, ga, cache_info=None, game_id=None):
         nome = self.config_store.get("player_name", "")
+        # carrega antes de trocar a partida atual: uma anotação pendente da
+        # partida anterior é gravada nela, não na nova
         self.analysis_view.load(ga, nome)
+        self.current_ga = ga
+        self.current_game_id = game_id
         if cache_info:
             self.analysis_view.set_cache_info(*cache_info, current_depth=self._depth())
         else:
@@ -218,7 +235,21 @@ class MainWindow(QMainWindow):
         except (TypeError, ValueError):
             return config.DEFAULT_ANALYSIS_DEPTH
 
-    def _start_analysis(self, gd: pgn_reader.GameData, player: str, force: bool = False):
+    def _start_analysis(self, gd, player: str, force: bool = False):
+        # Várias partidas (arquivo com histórico): processa uma de cada vez.
+        if isinstance(gd, (list, tuple)):
+            self._fila = list(gd)
+            self._fila_player = player
+            self._fila_force = force
+            self._fila_total = len(self._fila)
+            self._fila_partida = 0
+            self._fila_erros = []
+            if not self.stockfish_path:
+                self._offer_download(self._continuar_fila)
+                return
+            self._continuar_fila()
+            return
+
         if self.worker is not None and self.worker.isRunning():
             return
         if not force:
@@ -248,12 +279,41 @@ class MainWindow(QMainWindow):
         self.progress.show()
         self.worker.start()
 
+    def _continuar_fila(self):
+        """Inicia a próxima partida da fila (ou encerra o lote, se acabou)."""
+        while self._fila:
+            gd = self._fila.pop(0)
+            self._fila_partida += 1
+            if not self._fila_force:
+                if self.db.find_by_signature(pgn_reader.game_signature(gd)) is not None:
+                    continue      # já analisada: pula sem recalcular
+            self._start_analysis(gd, self._fila_player, force=self._fila_force)
+            return
+
+        total = self._fila_total
+        erros = self._fila_erros
+        self._fila_total = 0
+        self._fila_partida = 0
+        self._fila_erros = []
+        if total > 1:
+            ok = total - len(erros)
+            texto = (
+                f"{ok} de {total} partidas processadas.\n"
+                "As análises novas já estão no Histórico."
+            )
+            if erros:
+                texto += "\n\nFalharam:\n" + "\n".join(f"• {e}" for e in erros[:5])
+            QMessageBox.information(self, "Análise em lote concluída", texto)
+
     def _on_progress(self, done: int, total: int):
         dlg = self.progress
         if dlg is None:
             return
+        prefixo = ""
+        if self._fila_total > 1:
+            prefixo = f"Partida {self._fila_partida} de {self._fila_total} · "
         # setValue processa eventos; a análise pode terminar durante a chamada
-        dlg.setLabelText(f"Analisando lance {done} de {total}...")
+        dlg.setLabelText(f"{prefixo}Analisando lance {done} de {total}...")
         dlg.setMaximum(total)
         dlg.setValue(done)
 
@@ -266,11 +326,23 @@ class MainWindow(QMainWindow):
             self.progress.close()
             self.progress = None
 
+    def _finish_worker(self):
+        """Solta a referência do worker só depois que a thread terminou de fato."""
+        worker, self.worker = self.worker, None
+        if worker is not None:
+            try:
+                if not worker.wait(5000):
+                    self._last_worker = worker   # evita destruir thread em execução
+            except RuntimeError:
+                pass
+        return worker
+
     def _on_done(self, ga, gd):
         self._close_progress()
-        worker = self.worker
+        worker = self._finish_worker()
+        gid = None
         try:
-            self.db.save_game(
+            gid = self.db.save_game(
                 gd, ga,
                 depth=getattr(worker, "depth", None),
                 engine_name=getattr(worker, "engine_name", None),
@@ -278,14 +350,37 @@ class MainWindow(QMainWindow):
             )
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "Aviso", f"Não foi possível salvar no banco:\n{exc}")
-        self._show_analysis(ga)
+
+        if self._fila:
+            # ainda há partidas no lote: segue direto, sem trocar de tela
+            QTimer.singleShot(0, self._continuar_fila)
+            return
+
+        self._show_analysis(ga, game_id=gid)
+        if self._fila_total > 1:
+            self._continuar_fila()   # fila vazia: só fecha o lote com o resumo
 
     def _on_failed(self, msg: str):
         self._close_progress()
+        self._finish_worker()
+        if self._fila:
+            # uma partida com problema não impede o resto do lote
+            self._fila_erros.append(msg.split("\n")[0])
+            QTimer.singleShot(0, self._continuar_fila)
+            return
+        if self._fila_total > 1:
+            self._fila_erros.append(msg.split("\n")[0])
+            self._continuar_fila()
+            return
         QMessageBox.critical(self, "Erro na análise", msg)
 
     def _on_cancelled(self):
         self._close_progress()
+        self._finish_worker()
+        self._fila = []
+        self._fila_total = 0
+        self._fila_partida = 0
+        self._fila_erros = []
 
     def _open_saved(self, game_id: int):
         try:
@@ -297,13 +392,51 @@ class MainWindow(QMainWindow):
         info = None
         if row is not None:
             info = (row["analysis_depth"], row["engine_name"])
-        self._show_analysis(ga, info)
+        self._show_analysis(ga, info, game_id=game_id)
+
+    def _on_note(self, idx: int, texto: str):
+        """Grava a anotação do lance na analysis salva (se a partida já está no banco)."""
+        if self.current_ga is None or self.current_game_id is None:
+            return
+        if not (0 <= idx < len(self.current_ga.moves)):
+            return
+        m = self.current_ga.moves[idx]
+        try:
+            self.db.set_move_note(self.current_game_id, m.numero, m.cor, texto)
+        except Exception:  # noqa: BLE001 - anotação não pode quebrar a análise
+            pass
 
     def _delete_saved(self, game_id: int):
         self.db.delete_game(game_id)
         self.saved_view.load(self.db.list_games())
 
+    # --------------------------------------------------- atualizações do app
+
+    def _checar_atualizacao(self):
+        """Consulta a última release no GitHub (silencioso se estiver offline)."""
+        if self.config_store.get("check_updates", True) is False:
+            return
+        self._update_checker = UpdateChecker(self)
+        self._update_checker.found.connect(self._on_update_found)
+        self._update_checker.start()
+
+    def _on_update_found(self, tag: str, url: str):
+        if not tag or not updates.is_newer(tag, __version__):
+            return
+        ans = QMessageBox.question(
+            self, "Atualização disponível",
+            f"O PgnCraft {tag} já está disponível (você está na v{__version__}).\n\n"
+            "Abrir a página de download?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+        )
+        if ans == QMessageBox.Yes:
+            QDesktopServices.openUrl(QUrl(url or updates.RELEASES_URL))
+
     def closeEvent(self, event):
+        try:
+            self.analysis_view.flush_note()   # anotação digitada e ainda não salva
+        except Exception:  # noqa: BLE001
+            pass
         if self.worker is not None and self.worker.isRunning():
             self.worker.cancel()
             # a busca atual do motor não é interrompível; 10 s cobre com folga
