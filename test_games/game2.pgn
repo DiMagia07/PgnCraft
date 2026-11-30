@@ -1,0 +1,27 @@
+[Event "Live Chess"]
+[Site "Chess.com"]
+[Date "2026.11.28"]
+[Round "-"]
+[White "Rival_2"]
+[Black "Jogador_Exemplo"]
+[Result "0-1"]
+[CurrentPosition "5rk1/ppp4p/n7/4q1p1/8/7P/6P1/3r2K1 w - - 6 32"]
+[Timezone "UTC"]
+[ECO "D01"]
+[UTCDate "2026.11.28"]
+[UTCTime "16:18:47"]
+[WhiteElo "330"]
+[BlackElo "398"]
+[TimeControl "300"]
+[Termination "Jogador_Exemplo won by checkmate"]
+[StartTime "16:18:47"]
+[EndDate "2026.11.28"]
+[EndTime "16:23:19"]
+[WhiteTitle ""]
+[BlackTitle ""]
+
+1. d4 Nf6 2. Nc3 d5 3. Bg5 Bg4 4. f3 Bh5 5. e4 e5 6. exd5 exd4 7. Ne4 Nxe4 8.
+fxe4 f6 9. Bh4 g5 10. Bg3 Bxd1 11. Kxd1 Bb4 12. c3 Ba5 13. cxd4 O-O 14. e5 fxe5
+15. dxe5 Rxf1+ 16. Ke2 Rxa1 17. Kf2 Rxa2 18. Ne2 Rxb2 19. Re1 Qxd5 20. h3 Bxe1+
+21. Kxe1 Rb1+ 22. Nc1 Rxc1+ 23. Ke2 Rd1 24. Ke3 Qd4+ 25. Ke2 Qd3+ 26. Kf2 Rd2+
+27. Kg1 Qxg3 28. Kf1 Qxe5 29. Kg1 Na6 30. Kf1 Rf8+ 31. Kg1 Rd1# 0-1

@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Builds
+build/
+dist/
+*.spec
+
+# Motor Stockfish (baixado pelo setup.bat; nao versionar)
+engine/
+stockfish.exe
+
+# Arquivos locais
+*.db
+*.log
+config.json

@@ -1,0 +1,172 @@
+"""Leitura robusta de PGN (inclusive o formato do Chess.com com %clk/%timestamp)."""
+import io
+import logging
+import re
+from dataclasses import dataclass, field
+
+import chess
+import chess.pgn
+
+
+@dataclass
+class MoveInfo:
+    numero: int
+    cor: str  # "white" ou "black"
+    san: str
+    uci: str
+    clock: str | None = None
+    timestamp: int | None = None
+
+
+@dataclass
+class GameData:
+    headers: dict
+    white: str
+    black: str
+    result: str
+    moves: list[MoveInfo] = field(default_factory=list)
+    final_fen: str = ""
+    pgn: str = ""
+
+    @property
+    def num_meios_lances(self) -> int:
+        return len(self.moves)
+
+
+logging.getLogger("chess.pgn").setLevel(logging.CRITICAL)
+
+
+class PgnError(Exception):
+    pass
+
+
+_TIMESTAMP_RE = re.compile(r"%timestamp\s+(\d+)")
+
+
+def _extract_timestamp(comment: str) -> int | None:
+    m = _TIMESTAMP_RE.search(comment or "")
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _clean_movetext(movetext: str) -> str:
+    """Remove números de lance isolados em linhas próprias (1.\n e4 -> 1. e4)."""
+    # junta "número." no fim de linha com o próximo lance
+    cleaned = re.sub(r"(\d+\.(?:\.\.)?)\s*\n\s*", r"\1 ", movetext)
+    return cleaned
+
+
+def _read_all(text: str) -> list:
+    """Lê todas as partidas do texto (ignora blocos sem lances nem cabeçalhos)."""
+    stream = io.StringIO(text)
+    games = []
+    while True:
+        try:
+            g = chess.pgn.read_game(stream)
+        except Exception:  # noqa: BLE001
+            break
+        if g is None:
+            break
+        games.append(g)
+    return games
+
+
+def parse_pgn(text: str) -> GameData:
+    """Interpreta o texto PGN. Levanta PgnError se for inválido."""
+    if not text or not text.strip():
+        raise PgnError("O PGN está vazio. Cole o texto da partida ou abra um arquivo.")
+
+    raw = text.strip()
+    candidates = [raw]
+    # tenta também a versão com números de lance quebrados em duas linhas
+    parts = re.split(r"\n\s*\n", raw, maxsplit=1)
+    if len(parts) == 2:
+        candidates.append(parts[0] + "\n\n" + _clean_movetext(parts[1]))
+
+    game = None
+    erro_lance = None
+    for candidate in candidates:
+        games = [g for g in _read_all(candidate) if g.headers or g.next() is not None]
+        if not games:
+            continue
+        if len(games) > 1:
+            raise PgnError(
+                f"Foram encontradas {len(games)} partidas no texto. "
+                "Analise uma partida por vez."
+            )
+        g = games[0]
+        if g.errors:
+            erro_lance = str(g.errors[0])
+            continue
+        if g.next() is None:
+            continue
+        game = g
+        break
+
+    if game is None:
+        if erro_lance:
+            m = re.search(r"san: '([^']+)'", erro_lance)
+            lance = f" ({m.group(1)})" if m else ""
+            raise PgnError(
+                f"PGN inválido: há um lance ilegal ou mal escrito{lance}. "
+                "Confira o texto da partida."
+            )
+        raise PgnError(
+            "PGN inválido: não encontrei nenhum lance. "
+            "Verifique se o texto foi exportado pelo Chess.com."
+        )
+
+    headers = dict(game.headers)
+    white = headers.get("White", "?").strip() or "?"
+    black = headers.get("Black", "?").strip() or "?"
+    result = headers.get("Result", "*").strip() or "*"
+
+    moves: list[MoveInfo] = []
+    board = game.board()
+    numero = 1
+    for node in game.mainline():
+        san = node.san()
+        uci = node.uci()
+        color = "white" if board.turn == chess.WHITE else "black"
+        clock = node.clock()
+        timestamp = _extract_timestamp(node.comment)
+        moves.append(
+            MoveInfo(
+                numero=numero,
+                cor=color,
+                san=san,
+                uci=uci,
+                clock=clock,
+                timestamp=timestamp,
+            )
+        )
+        if color == "black":
+            numero += 1
+        board = node.board()
+
+    final_fen = board.fen()
+
+    return GameData(
+        headers=headers,
+        white=white,
+        black=black,
+        result=result,
+        moves=moves,
+        final_fen=final_fen,
+        pgn=raw,
+    )
+
+
+def game_signature(gd: GameData) -> str:
+    """Assinatura estável para deduplicação (ignora comentários de tempo)."""
+    import hashlib
+
+    parts = [
+        gd.white,
+        gd.black,
+        gd.headers.get("Date", ""),
+        gd.result,
+    ] + [m.san for m in gd.moves]
+    blob = "|".join(parts).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
