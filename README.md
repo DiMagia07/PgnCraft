@@ -1,5 +1,8 @@
 # PgnCraft
 
+[![Baixar para Windows](https://img.shields.io/badge/Baixar_para_Windows-PgnCraft--Windows.zip-a3162a?style=for-the-badge)](https://github.com/DiMagia07/PgnCraft/releases/latest/download/PgnCraft-Windows.zip)
+[![Ver Releases](https://img.shields.io/badge/GitHub-Releases-262626?style=for-the-badge)](https://github.com/DiMagia07/PgnCraft/releases)
+
 Aplicativo para **Windows** que analisa partidas de xadrez (PGN exportado do Chess.com) com o
 motor **Stockfish**: avalia cada lance, classifica em 6 categorias, mostra a porcentagem de
 acertos de cada lado e guarda tudo em um banco local (SQLite). Tudo roda no seu computador.
