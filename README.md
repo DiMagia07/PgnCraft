@@ -16,7 +16,7 @@ acertos de cada lado e salva tudo localmente em SQLite.
 - Tabuleiro interativo com navegação (⏮ ◀ ▶ ⏭, setas do teclado e clique na lista), destaque do último lance,
   selo da categoria sobre a peça, seta da melhor opção e barra de vantagem.
 - Botão **Virar tabuleiro** (atalho `F`).
-- **Resumo** da partida e **Histórico** de análises salvas (reabre sem recalcular e não duplica partidas).
+- **Resumo** da partida e **Histórico** de análises salvas.
 
 ## Como baixar e usar (Windows 10/11)
 
