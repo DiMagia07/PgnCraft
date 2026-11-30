@@ -87,7 +87,7 @@ CATEGORIES = {
     "melhor": {"nome": "Melhor", "selo": "\u2605", "cor": "#3fae5a"},
     "bom": {"nome": "Bom", "selo": "\u2713", "cor": "#8bc34a"},
     "erro": {"nome": "Erro", "selo": "?", "cor": "#ff9800"},
-    "capivarada": {"nome": "Capivarada", "selo": "??", "cor": "#f44336"},
+    "capivarada": {"nome": "Colapso", "selo": "??", "cor": "#f44336"},
 }
 
 

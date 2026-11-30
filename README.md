@@ -11,7 +11,7 @@ acertos de cada lado e salva tudo localmente em SQLite.
 
 - Importa PGN colando o texto ou abrindo arquivo `.pgn` (com ou sem marcação de tempo `%clk`/`%timestamp`).
 - Escolha qual jogador você é na partida — o tabuleiro já abre do seu lado.
-- 6 categorias de lance: **!! Brilhante** · **! Excelente** · **★ Melhor** · **✓ Bom** · **? Erro** · **?? Capivarada**.
+- 6 categorias de lance: **!! Brilhante** · **! Excelente** · **★ Melhor** · **✓ Bom** · **? Erro** · **?? Colapso**.
 - Porcentagem de acertos de brancas e pretas.
 - Tabuleiro interativo com navegação (⏮ ◀ ▶ ⏭, setas do teclado e clique na lista), destaque do último lance,
   selo da categoria sobre a peça, seta da melhor opção e barra de vantagem.

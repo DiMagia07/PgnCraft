@@ -93,7 +93,7 @@ def _classificar(
     if jogou_o_melhor or e_mate:
         return "melhor"
 
-    # 4. Bom / 5. Erro / 6. Capivarada
+    # 4. Bom / 5. Erro / 6. Colapso
     if perda < config.BOM_LIMITE:
         return "bom"
     if perda < config.CAPIVARADA_LIMITE:
