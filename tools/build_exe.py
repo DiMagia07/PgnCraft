@@ -22,7 +22,13 @@ def main() -> int:
         "--name", "PgnCraft", "--icon", os.path.join("assets", "icon.ico"),
         "--add-data", f"assets{os.pathsep}assets", "main.py")
 
-    out = os.path.join(ROOT, "dist", "PgnCraft", "engine")
+    dist_app = os.path.join(ROOT, "dist", "PgnCraft")
+    for doc in ("README.md", "LICENSE"):
+        src = os.path.join(ROOT, doc)
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(dist_app, doc))
+
+    out = os.path.join(dist_app, "engine")
     for candidate in (
         os.path.join(ROOT, "engine", "stockfish.exe"),
         os.path.join(ROOT, "stockfish.exe"),

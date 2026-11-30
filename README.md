@@ -15,7 +15,19 @@ acertos de cada lado e guarda tudo em um banco local (SQLite). Tudo roda no seu 
 - Botão **Virar tabuleiro** (atalho `F`).
 - Revisão da partida (resumo) e **Histórico** de análises salvas — reabre sem recalcular e não duplica partidas.
 
-## Como instalar e abrir (Windows 10/11)
+## Como baixar e abrir (Windows 10/11)
+
+### Opção 1 — Aplicativo pronto (recomendado, sem instalar Python)
+
+1. Vá na aba **Releases** (na lateral direita desta página) e baixe o arquivo **`PgnCraft-Windows.zip`**.
+2. Extraia o `.zip` em uma pasta do seu computador.
+3. Abra **`PgnCraft.exe`**.
+
+Na primeira abertura, o PgnCraft pergunta se pode **baixar o Stockfish automaticamente** (~65 MB, uma só vez)
+para a pasta `engine\`. Se preferir, baixe manualmente em <https://stockfishchess.org/download/>
+e salve como `engine\stockfish.exe` dentro da pasta do programa.
+
+### Opção 2 — Rodar a partir do código-fonte
 
 Você precisa do **Python 3.11 ou mais novo** ([python.org/downloads](https://www.python.org/downloads/),
 marque *"Add Python to PATH"*). Depois, no terminal (PowerShell ou Prompt de Comando), dentro da pasta do projeto:
@@ -26,11 +38,8 @@ python -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-Na primeira vez, o PgnCraft pergunta se pode **baixar o Stockfish automaticamente** (~65 MB, uma só vez)
-para a pasta `engine\`. Se preferir, baixe você mesmo em <https://stockfishchess.org/download/>
-e salve como `engine\stockfish.exe` (ou aponte o caminho com a variável de ambiente `STOCKFISH_PATH`).
-
 Nas próximas vezes basta rodar `.venv\Scripts\python main.py`.
+Se preferir apontar um Stockfish já instalado no sistema, defina a variável de ambiente `STOCKFISH_PATH`.
 
 ### Gerar um executável (opcional)
 
