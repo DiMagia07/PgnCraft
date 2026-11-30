@@ -1,10 +1,25 @@
 """Interface com o motor Stockfish (UCI)."""
+import os
+import subprocess
 import threading
 
 import chess
 import chess.engine
 
 from . import config
+
+
+def _sem_console() -> dict:
+    """Argumentos de Popen para o motor não abrir uma janela de console.
+
+    O PgnCraft é um app GUI (pythonw / PyInstaller sem console). Nesse caso o
+    processo-filho do Stockfish não tem console para herdar e o Windows cria
+    um novo — a janela preta que pisca ao iniciar a análise. CREATE_NO_WINDOW
+    diz ao Windows para rodar o motor sem console nenhum.
+    """
+    if os.name != "nt":
+        return {}
+    return {"creationflags": subprocess.CREATE_NO_WINDOW}
 
 
 class Engine:
@@ -23,7 +38,9 @@ class Engine:
     def start(self) -> None:
         if self._engine is not None:
             return
-        self._engine = chess.engine.SimpleEngine.popen_uci(self.path)
+        self._engine = chess.engine.SimpleEngine.popen_uci(
+            self.path, **_sem_console()
+        )
         try:
             self._engine.configure({"Threads": 1, "Hash": 64})
         except chess.engine.EngineError:

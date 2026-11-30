@@ -8,7 +8,7 @@ venv/
 # Builds
 build/
 dist/
-*.spec
+# PgnCraft.spec é versionado de propósito (build reprodutível)
 
 # Motor Stockfish (baixado pelo setup.bat; nao versionar)
 engine/

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QProgressDialog, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from pgncraft import config, database, pgn_reader
+from pgncraft import __version__, config, database, pgn_reader
 from . import theme
 from .analysis_view import AnalysisView
 from .import_view import ImportView
@@ -85,7 +85,7 @@ class MainWindow(QMainWindow):
         names.setSpacing(0)
         n1 = QLabel("PgnCraft")
         n1.setObjectName("brandName")
-        n2 = QLabel("análise de partidas")
+        n2 = QLabel(f"análise de partidas · v{__version__}")
         n2.setObjectName("brandTag")
         names.addWidget(n1)
         names.addWidget(n2)

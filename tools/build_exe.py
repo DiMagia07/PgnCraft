@@ -1,43 +1,125 @@
 """Gera o executável do PgnCraft com o PyInstaller.
 
-Uso:  python tools/build_exe.py
-Resultado: dist/PgnCraft/PgnCraft.exe  (o Stockfish é baixado pelo próprio app, ou copiado se existir).
+Uso:
+    python tools/build_exe.py          # gera dist/PgnCraft
+    python tools/build_exe.py --zip    # e também o dist/PgnCraft-Windows.zip
+
+O Stockfish NÃO é copiado para o pacote de propósito: o próprio aplicativo
+baixa o motor no primeiro uso (e o binário é GPLv3, evitando redistribuição).
 """
+import argparse
 import os
 import shutil
 import subprocess
 import sys
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIST = os.path.join(ROOT, "dist", "PgnCraft")
+NOME_ZIP = "PgnCraft-Windows.zip"
 
 
 def run(*args):
     subprocess.check_call([sys.executable, *args], cwd=ROOT)
 
 
+def versao() -> str:
+    sys.path.insert(0, ROOT)
+    from pgncraft import __version__
+
+    return __version__
+
+
+def escrever_version_info(versao: str) -> str:
+    """Gera o arquivo de versão do Windows a partir de pgncraft.__version__."""
+    numeros = [int(p) for p in versao.split(".")][:4]
+    while len(numeros) < 4:
+        numeros.append(0)
+    tupla = ", ".join(str(n) for n in numeros)
+
+    os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
+    caminho = os.path.join(ROOT, "build", "version_info.txt")
+    conteudo = f"""VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=({tupla}),
+    prodvers=({tupla}),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable(
+        u'040904B0',
+        [StringStruct(u'CompanyName', u'PgnCraft'),
+         StringStruct(u'FileDescription', u'PgnCraft - analise de partidas de xadrez'),
+         StringStruct(u'FileVersion', u'{versao}'),
+         StringStruct(u'InternalName', u'PgnCraft'),
+         StringStruct(u'LegalCopyright', u'MIT'),
+         StringStruct(u'OriginalFilename', u'PgnCraft.exe'),
+         StringStruct(u'ProductName', u'PgnCraft'),
+         StringStruct(u'ProductVersion', u'{versao}')])
+    ]),
+    VarFileInfo([VarStruct(u'Translation', [1033, 1200])])
+  ]
+)
+"""
+    with open(caminho, "w", encoding="utf-8") as f:
+        f.write(conteudo)
+    return caminho
+
+
+def garantir_pyinstaller() -> None:
+    try:
+        import PyInstaller  # noqa: F401
+    except ImportError:
+        run("-m", "pip", "install", "pyinstaller")
+
+
+def criar_zip() -> str:
+    """Compacta dist/PgnCraft em dist/PgnCraft-Windows.zip (com a pasta na raiz)."""
+    caminho = os.path.join(ROOT, "dist", NOME_ZIP)
+    if os.path.exists(caminho):
+        os.remove(caminho)
+    with zipfile.ZipFile(caminho, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for base, _dirs, arquivos in os.walk(DIST):
+            for nome in arquivos:
+                completo = os.path.join(base, nome)
+                relativo = os.path.relpath(completo, DIST).replace("\\", "/")
+                z.write(completo, f"PgnCraft/{relativo}")
+    return caminho
+
+
 def main() -> int:
-    run("-m", "pip", "install", "pyinstaller")
-    run(os.path.join("tools", "make_icon.py"))
-    run("-m", "PyInstaller", "--noconfirm", "--clean", "--windowed",
-        "--name", "PgnCraft", "--icon", os.path.join("assets", "icon.ico"),
-        "--add-data", f"assets{os.pathsep}assets", "main.py")
+    ap = argparse.ArgumentParser(description="Gera o executável do PgnCraft.")
+    ap.add_argument("--zip", action="store_true", help="também gera o .zip da release")
+    args = ap.parse_args()
 
-    dist_app = os.path.join(ROOT, "dist", "PgnCraft")
+    v = versao()
+    print(f"PgnCraft {v}")
+    garantir_pyinstaller()
+
+    icone = os.path.join(ROOT, "assets", "icon.ico")
+    if not os.path.isfile(icone):
+        run(os.path.join("tools", "make_icon.py"))
+
+    escrever_version_info(v)
+    run("-m", "PyInstaller", "--noconfirm", "--clean", os.path.join(ROOT, "PgnCraft.spec"))
+
     for doc in ("README.md", "LICENSE"):
-        src = os.path.join(ROOT, doc)
-        if os.path.isfile(src):
-            shutil.copy2(src, os.path.join(dist_app, doc))
+        origem = os.path.join(ROOT, doc)
+        if os.path.isfile(origem):
+            shutil.copy2(origem, os.path.join(DIST, doc))
 
-    out = os.path.join(dist_app, "engine")
-    for candidate in (
-        os.path.join(ROOT, "engine", "stockfish.exe"),
-        os.path.join(ROOT, "stockfish.exe"),
-    ):
-        if os.path.isfile(candidate):
-            os.makedirs(out, exist_ok=True)
-            shutil.copy2(candidate, os.path.join(out, "stockfish.exe"))
-            break
-    print("\nPronto! Abra dist/PgnCraft/PgnCraft.exe")
+    if args.zip:
+        caminho = criar_zip()
+        tamanho = os.path.getsize(caminho) / 1024 / 1024
+        print(f"\nzip: {caminho} ({tamanho:.1f} MB)")
+
+    print(f"\nPronto! Abra {os.path.join(DIST, 'PgnCraft.exe')}")
     return 0
 
 

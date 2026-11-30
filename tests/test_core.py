@@ -215,5 +215,19 @@ class TestSons(unittest.TestCase):
         self.assertEqual(sounds.classify(antes, mv, board), "checkmate")
 
 
+class TestMotor(unittest.TestCase):
+    def test_motor_nao_abre_console(self):
+        """No Windows o Stockfish deve rodar sem janela de console."""
+        import subprocess
+
+        from pgncraft import engine
+
+        kwargs = engine._sem_console()
+        if os.name == "nt":
+            self.assertEqual(kwargs["creationflags"], subprocess.CREATE_NO_WINDOW)
+        else:
+            self.assertEqual(kwargs, {})
+
+
 if __name__ == "__main__":
     unittest.main()
