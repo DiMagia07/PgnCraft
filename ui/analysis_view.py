@@ -135,6 +135,9 @@ class AnalysisView(QWidget):
         menu.addAction("Copiar PGN", self._copiar_pgn)
         menu.addAction("Copiar FEN da posição", self._copiar_fen)
         menu.addAction("Salvar tabuleiro (PNG)", self._salvar_tabuleiro)
+        menu.addAction("Limpar setas desta posição", self.board.clear_current_arrows)
+        menu.addAction("Limpar casas destacadas desta posição",
+                       self.board.clear_current_highlights)
         self.export_btn.setMenu(menu)
         nav.addWidget(self.export_btn)
 
@@ -267,6 +270,7 @@ class AnalysisView(QWidget):
         self.flush_note()
         self._nota_idx = None
         self.ga = ga
+        self.board.clear_all_annotations()
         gd = ga.game
         board = chess.Board()
         self.positions = [board.fen()]
@@ -435,7 +439,10 @@ class AnalysisView(QWidget):
             self.info_detail.setText("  ·  ".join(partes) if partes else " ")
         else:
             self.info_title.setText("<b style='font-size:15px'>Posição inicial</b>")
-            self.info_detail.setText("Use as setas \u2190 \u2192 do teclado ou clique em um lance.")
+            self.info_detail.setText(
+                "Use as setas \u2190 \u2192 do teclado ou clique em um lance.  ·  "
+                "Botão direito: setas e casas vermelhas. Botão esquerdo: limpa tudo."
+            )
 
         self.board.set_position(
             board, last_move=last_move, best_uci=best_uci, categoria=categoria,
