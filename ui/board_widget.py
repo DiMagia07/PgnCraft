@@ -6,7 +6,8 @@ import sys
 import chess
 from PySide6.QtCore import Qt, QRectF, QPointF, QSize, QTimer
 from PySide6.QtGui import (
-    QPainter, QColor, QPen, QBrush, QFont, QPolygonF, QRadialGradient,
+    QPainter, QPainterPath, QColor, QPen, QBrush, QFont, QPolygonF,
+    QRadialGradient,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget, QSizePolicy
@@ -47,6 +48,9 @@ LIGHT_SQ = QColor("#e8eef6")
 DARK_SQ = QColor("#5584b8")
 LAST_HL = QColor(255, 214, 90, 125)
 ARROW_COLOR = QColor("#2ecc71")
+USER_ARROW = QColor("#f4b32c")      # setas desenhadas pelo usuário
+USER_HIGHLIGHT = QColor(212, 90, 78, 210)   # casas destacadas em vermelho
+ARROW_SHADOW = QColor(0, 0, 0, 110)
 BG = QColor("#121212")
 
 
@@ -67,6 +71,19 @@ class BoardWidget(QWidget):
         self._eb = 44               # largura da barra de vantagem + rótulo
         self._cs = 18               # faixa de coordenadas
         self._phase = 0.0
+        # anotações do usuário (setas e casas destacadas), por posição (FEN)
+        self._user_arrows: dict[str, list[tuple[int, int]]] = {}
+        self.user_arrows: list[tuple[int, int]] = []
+        self._user_highlights: dict[str, set[int]] = {}
+        self.user_highlights: set[int] = set()
+        self._drag_from = None      # casa inicial do arrasto
+        self._drag_to = None        # casa atual durante o arrasto
+        self._dragging = False
+        self.setToolTip(
+            "Botão direito: arraste para desenhar setas (repita para apagar) "
+            "ou clique numa casa para destacá-la em vermelho.\n"
+            "Botão esquerdo: limpa todas as setas e casas destacadas."
+        )
         # pulso do brilho vermelho enquanto o rei estiver em cheque
         self._pulse = QTimer(self)
         self._pulse.setInterval(40)
@@ -85,6 +102,10 @@ class BoardWidget(QWidget):
         self.before_fen = before_fen
         self.categoria = categoria
         self.eval_white_cp = eval_white_cp
+        self._dragging = False
+        self._drag_from = self._drag_to = None
+        self.user_arrows = self._user_arrows.setdefault(board.fen(), [])
+        self.user_highlights = self._user_highlights.setdefault(board.fen(), set())
         self.check_square = None
         self.checkmate = False
         if board.is_check():
@@ -95,6 +116,34 @@ class BoardWidget(QWidget):
 
     def set_flipped(self, flipped: bool):
         self.flipped = flipped
+        self.update()
+
+    def clear_current_arrows(self):
+        """Apaga as setas desenhadas na posição exibida."""
+        self._user_arrows[self.board.fen()] = []
+        self.user_arrows = self._user_arrows[self.board.fen()]
+        self.update()
+
+    def clear_current_highlights(self):
+        """Apaga as casas destacadas na posição exibida."""
+        self._user_highlights[self.board.fen()] = set()
+        self.user_highlights = self._user_highlights[self.board.fen()]
+        self.update()
+
+    def clear_current_annotations(self):
+        """Apaga setas e destaques da posição exibida."""
+        self.clear_current_arrows()
+        self.clear_current_highlights()
+
+    def clear_all_annotations(self):
+        """Apaga setas e destaques de todas as posições (ex.: outra partida)."""
+        self._user_arrows.clear()
+        self._user_highlights.clear()
+        self.user_arrows = self._user_arrows.setdefault(self.board.fen(), [])
+        self.user_highlights = self._user_highlights.setdefault(
+            self.board.fen(), set())
+        self._dragging = False
+        self._drag_from = self._drag_to = None
         self.update()
 
     # ------------------------------------------------------------------ pulso
@@ -158,11 +207,13 @@ class BoardWidget(QWidget):
 
         self._draw_eval_bar(p, ox, oy, sq)
         self._draw_squares(p, ox, oy, sq)
+        self._draw_user_highlights(p, ox, oy, sq)
         if self.check_square is not None:
             self._draw_check(p, ox, oy, sq)
         if self.best_uci:
             self._draw_arrow(p, ox, oy, sq)
         self._draw_pieces(p, ox, oy, sq)
+        self._draw_user_arrows(p, ox, oy, sq)
         if self.categoria and self.last_move:
             self._draw_badge(p, ox, oy, sq)
         self._draw_coordinates(p, ox, oy, sq)
@@ -232,6 +283,13 @@ class BoardWidget(QWidget):
             for sq_idx in (self.last_move.from_square, self.last_move.to_square):
                 p.drawRect(self._square_rect(sq_idx, ox, oy, sq))
 
+    def _draw_user_highlights(self, p, ox, oy, sq):
+        """Casas marcadas em vermelho pelo usuário (abaixo das peças)."""
+        p.setPen(Qt.NoPen)
+        p.setBrush(USER_HIGHLIGHT)
+        for sq_idx in self.user_highlights:
+            p.drawRect(self._square_rect(sq_idx, ox, oy, sq))
+
     def _draw_check(self, p, ox, oy, sq):
         """Halo vermelho em volta do rei: pulsando no cheque, fixo no mate."""
         rect = self._square_rect(self.check_square, ox, oy, sq)
@@ -259,6 +317,88 @@ class BoardWidget(QWidget):
     def _center(self, sq_idx, ox, oy, sq) -> QPointF:
         return self._square_rect(sq_idx, ox, oy, sq).center()
 
+    def _square_at(self, pos, ox, oy, sq):
+        """Casa sob o cursor (índice chess) ou None fora do tabuleiro."""
+        if sq <= 0:
+            return None
+        if not (ox <= pos.x() < ox + 8 * sq and oy <= pos.y() < oy + 8 * sq):
+            return None
+        sx = int((pos.x() - ox) // sq)
+        sy = int((pos.y() - oy) // sq)
+        sx = max(0, min(7, sx))
+        sy = max(0, min(7, sy))
+        if self.flipped:
+            return chess.square(7 - sx, sy)
+        return chess.square(sx, 7 - sy)
+
+    # ---------------------------------------------------------- setas do usuário
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            # botão esquerdo limpa todas as anotações do tabuleiro
+            self.clear_all_annotations()
+            event.accept()
+            return
+        if event.button() == Qt.RightButton:
+            ox, oy, sq = self._geometry()
+            idx = self._square_at(event.position(), ox, oy, sq)
+            if idx is not None:
+                self._dragging = True
+                self._drag_from = idx
+                self._drag_to = idx
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._dragging:
+            ox, oy, sq = self._geometry()
+            idx = self._square_at(event.position(), ox, oy, sq)
+            if idx is not None and idx != self._drag_to:
+                self._drag_to = idx
+                self.update()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._dragging and event.button() == Qt.RightButton:
+            ox, oy, sq = self._geometry()
+            idx = self._square_at(event.position(), ox, oy, sq)
+            frm = self._drag_from
+            to = idx if idx is not None else self._drag_to
+            self._dragging = False
+            self._drag_from = self._drag_to = None
+            if frm is not None and to is not None:
+                if frm != to:
+                    self._toggle_arrow(frm, to)
+                else:
+                    # clique direito sem arrasto: destaca/desmarca a casa
+                    self._toggle_highlight(frm)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _toggle_arrow(self, frm, to):
+        """Cria a seta; repetir exatamente o mesmo movimento apaga.
+
+        Várias casas de origem podem apontar para a mesma casa de destino.
+        """
+        arrow = (frm, to)
+        if arrow in self.user_arrows:
+            self.user_arrows.remove(arrow)
+        else:
+            self.user_arrows.append(arrow)
+        self.update()
+
+    def _toggle_highlight(self, sq_idx):
+        """Marca/desmarca uma casa em vermelho."""
+        if sq_idx in self.user_highlights:
+            self.user_highlights.discard(sq_idx)
+        else:
+            self.user_highlights.add(sq_idx)
+        self.update()
+
     def _draw_arrow(self, p, ox, oy, sq):
         try:
             mv = chess.Move.from_uci(self.best_uci)
@@ -266,36 +406,99 @@ class BoardWidget(QWidget):
             return
 
         # peça "fantasma" na casa de origem (posição anterior ao lance)
+        piece = None
         if self.before_fen:
             try:
                 before = chess.Board(self.before_fen)
-                ghost = before.piece_at(mv.from_square)
-                if ghost is not None:
+                piece = before.piece_at(mv.from_square)
+                if piece is not None:
                     rect = self._square_rect(mv.from_square, ox, oy, sq)
-                    self._render_piece(p, rect, ghost.symbol(), opacity=0.45)
+                    self._render_piece(p, rect, piece.symbol(), opacity=0.45)
             except Exception:
                 pass
 
-        a = self._center(mv.from_square, ox, oy, sq)
-        b = self._center(mv.to_square, ox, oy, sq)
-        lw = max(3.0, sq * 0.07)
-        p.setPen(QPen(ARROW_COLOR, lw, Qt.SolidLine, Qt.RoundCap))
-        p.setBrush(Qt.NoBrush)
+        points = self._arrow_points(mv.from_square, mv.to_square, ox, oy, sq,
+                                    piece)
+        self._paint_arrow(p, points, sq, ARROW_COLOR,
+                          line_scale=0.07, head_scale=0.22)
+
+    def _arrow_points(self, frm, to, ox, oy, sq, piece=None):
+        """Pontos da seta: reta, ou em L quando a peça é um cavalo.
+
+        O L percorre primeiro a perna de 2 casas e depois a de 1 casa,
+        como o movimento real do cavalo (ex.: g1 -> g3 -> f3). Outras peças
+        (rainha, bispo etc.) continuam com seta reta.
+        """
+        a = self._center(frm, ox, oy, sq)
+        b = self._center(to, ox, oy, sq)
+        if piece is None or piece.piece_type != chess.KNIGHT:
+            return [a, b]
+        df = chess.square_file(to) - chess.square_file(frm)
+        dr = chess.square_rank(to) - chess.square_rank(frm)
+        if abs(dr) == 2 and abs(df) == 1:
+            corner = chess.square(chess.square_file(frm), chess.square_rank(to))
+        elif abs(df) == 2 and abs(dr) == 1:
+            corner = chess.square(chess.square_file(to), chess.square_rank(frm))
+        else:
+            return [a, b]
+        return [a, self._center(corner, ox, oy, sq), b]
+
+    def _paint_arrow(self, p, points, sq, color, opacity=1.0,
+                     line_scale=0.085, head_scale=0.26, shadow=True):
+        """Desenha a seta pelos `points`, com ponta na última casa."""
+        if len(points) < 2:
+            return
+        a, b = points[-2], points[-1]
         dx = b.x() - a.x()
         dy = b.y() - a.y()
         length = (dx * dx + dy * dy) ** 0.5
-        if length == 0:
+        if length < sq * 0.2:
             return
         ux, uy = dx / length, dy / length
-        tip = QPointF(b.x() - ux * sq * 0.12, b.y() - uy * sq * 0.12)
-        p.drawLine(a, tip)
-        head = sq * 0.22
-        left = QPointF(tip.x() - ux * head - uy * head, tip.y() - uy * head + ux * head)
-        right = QPointF(tip.x() - ux * head + uy * head, tip.y() - uy * head - ux * head)
+        tip = QPointF(b.x() - ux * sq * 0.10, b.y() - uy * sq * 0.10)
+        head = sq * head_scale
+        left = QPointF(tip.x() - ux * head - uy * head,
+                       tip.y() - uy * head + ux * head)
+        right = QPointF(tip.x() - ux * head + uy * head,
+                        tip.y() - uy * head - ux * head)
         poly = QPolygonF([b, left, right])
-        p.setPen(Qt.NoPen)
-        p.setBrush(ARROW_COLOR)
+        lw = max(3.0, sq * line_scale)
+
+        path = QPainterPath(points[0])
+        for pt in points[1:-1]:
+            path.lineTo(pt)
+        path.lineTo(tip)
+
+        p.save()
+        p.setOpacity(opacity)
+        if shadow:
+            # contorno escuro: mantém a seta legível sobre casas claras
+            p.setPen(QPen(ARROW_SHADOW, lw + max(2.0, sq * 0.03),
+                          Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path)
+            p.setPen(QPen(ARROW_SHADOW, 1.0))
+            p.setBrush(ARROW_SHADOW)
+            p.drawPolygon(poly)
+        p.setPen(QPen(color, lw, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+        p.setBrush(color)
         p.drawPolygon(poly)
+        p.restore()
+
+    def _draw_user_arrows(self, p, ox, oy, sq):
+        """Setas de anotação (várias por posição), por cima das peças."""
+        for frm, to in self.user_arrows:
+            piece = self.board.piece_at(frm)
+            points = self._arrow_points(frm, to, ox, oy, sq, piece)
+            self._paint_arrow(p, points, sq, USER_ARROW, opacity=0.88)
+        if (self._dragging and self._drag_from is not None
+                and self._drag_to is not None and self._drag_from != self._drag_to):
+            piece = self.board.piece_at(self._drag_from)
+            points = self._arrow_points(self._drag_from, self._drag_to, ox, oy, sq,
+                                        piece)
+            self._paint_arrow(p, points, sq, USER_ARROW, opacity=0.6)
 
     def _draw_pieces(self, p, ox, oy, sq):
         for idx in range(64):

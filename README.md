@@ -17,6 +17,11 @@ acertos de cada lado e salva tudo localmente em SQLite.
 - Porcentagem de acertos de brancas e pretas.
 - Tabuleiro interativo com navegação (⏮ ◀ ▶ ⏭, setas do teclado e clique na lista), destaque do último lance,
   selo da categoria sobre a peça, seta da melhor opção e barra de vantagem.
+- **Anotações no tabuleiro** (somente botão direito): arraste para desenhar quantas setas
+  quiser (por posição), com setas em L para o cavalo; várias origens podem apontar
+  para a mesma casa, e repetir exatamente o mesmo arrasto apaga a seta. Clique numa casa para
+  destacá-la em vermelho. O botão esquerdo limpa todas as setas e destaques. As setas também
+  saem na imagem PNG exportada.
 - **Gráfico de avaliação** clicável abaixo do tabuleiro: mostra a virada da partida lance a lance.
 - **Rei em cheque** com halo vermelho pulsando; no **xeque-mate** o destaque fica fixo.
 - **Sons** ao navegar (lance, captura, roque, promoção, cheque e mate), com botão **Som** para desligar.
