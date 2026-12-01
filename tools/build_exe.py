@@ -142,7 +142,7 @@ def main() -> int:
     escrever_version_info(v)
     run("-m", "PyInstaller", "--noconfirm", "--clean", os.path.join(ROOT, "PgnCraft.spec"))
 
-    for doc in ("README.md", "LICENSE", "THIRD-PARTY.md"):
+    for doc in ("README.md", "LICENSE", "THIRD-PARTY.md", "CHANGELOG.md"):
         origem = os.path.join(ROOT, doc)
         if os.path.isfile(origem):
             shutil.copy2(origem, os.path.join(DIST, doc))

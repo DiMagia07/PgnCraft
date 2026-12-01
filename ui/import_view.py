@@ -20,6 +20,7 @@ class ImportView(QWidget):
         self.config_store = config_store
         self.gd = None
         self.gds = []
+        self.ignoradas = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(40, 32, 40, 28)
@@ -102,6 +103,7 @@ class ImportView(QWidget):
         self.card.hide()
         self.gd = None
         self.gds = []
+        self.ignoradas = []
 
     def _colar(self):
         from PySide6.QtWidgets import QApplication
@@ -135,19 +137,29 @@ class ImportView(QWidget):
         text = self.pgn_edit.toPlainText()
         self.gd = None
         self.gds = []
+        self.ignoradas = []
         if not text.strip():
             self.error_label.setText("")
             self.card.hide()
             return
         try:
-            gds = pgn_reader.parse_pgn_games(text)
+            gds, ignoradas = pgn_reader.parse_pgn_games_com_erros(text)
         except pgn_reader.PgnError as e:
             self.error_label.setText(str(e))
             self.card.hide()
             return
         self.gds = gds
         self.gd = gds[0]
-        self.error_label.setText("")
+        self.ignoradas = ignoradas
+        if ignoradas:
+            detalhe = "; ".join(ignoradas[:3])
+            if len(ignoradas) > 3:
+                detalhe += f"; e mais {len(ignoradas) - 3}"
+            self.error_label.setText(
+                f"{len(ignoradas)} partida(s) ignorada(s) por erro: {detalhe}"
+            )
+        else:
+            self.error_label.setText("")
 
         if len(gds) == 1:
             gd = gds[0]

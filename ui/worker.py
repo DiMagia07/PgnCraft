@@ -19,13 +19,29 @@ class AnalysisWorker(QThread):
         self.stockfish_path = stockfish_path
         self.depth = depth
         self.engine_name = None
+        self.engine = None          # engine.Engine em uso (para cancelar/fechar)
         self._cancel = False
 
     def cancel(self):
+        """Pede o cancelamento e interrompe a busca do motor imediatamente."""
         self._cancel = True
+        eng = self.engine
+        if eng is not None:
+            eng.stop()
+
+    def force_stop(self):
+        """Último recurso: encerra o processo do motor (usado ao fechar o app)."""
+        self._cancel = True
+        eng = self.engine
+        if eng is not None:
+            try:
+                eng.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def run(self):
         eng = engine.Engine(self.stockfish_path, self.depth)
+        self.engine = eng
         try:
             eng.start()
             self.engine_name = eng.name
@@ -38,9 +54,15 @@ class AnalysisWorker(QThread):
         except analyzer.AnalysisCancelled:
             self.cancelled.emit()
         except Exception as exc:  # noqa: BLE001
-            self.failed.emit(str(exc))
+            # se o motor foi fechado porque o usuário cancelou/fechou o app,
+            # não é um erro para mostrar numa caixa de diálogo
+            if self._cancel:
+                self.cancelled.emit()
+            else:
+                self.failed.emit(str(exc))
         finally:
             eng.close()
+            self.engine = None
 
 
 class DownloadWorker(QThread):

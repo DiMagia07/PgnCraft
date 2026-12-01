@@ -7,7 +7,7 @@ import chess
 from PySide6.QtCore import Qt, QRectF, QPointF, QSize, QTimer
 from PySide6.QtGui import (
     QPainter, QPainterPath, QColor, QPen, QBrush, QFont, QPolygonF,
-    QRadialGradient,
+    QPixmap, QRadialGradient,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget, QSizePolicy
@@ -28,6 +28,10 @@ else:
 PIECE_DIR = os.path.join(_BASE, "assets", "pieces")
 
 _renderers: dict[str, QSvgRenderer] = {}
+# Peças já renderizadas, por símbolo e tamanho em pixels de dispositivo.
+# Sem isso, cada repintura redesenha os 32 SVGs (caro no pulso do cheque).
+_pixmaps: dict[tuple[str, int], QPixmap] = {}
+_PIXMAPS_MAX = 96
 
 
 def _piece_renderer(symbol: str) -> QSvgRenderer | None:
@@ -44,6 +48,30 @@ def _piece_renderer(symbol: str) -> QSvgRenderer | None:
     return r
 
 
+def _piece_pixmap(symbol: str, size: float, dpr: float) -> QPixmap | None:
+    """Versão rasterizada da peça no tamanho pedido (None se faltar o SVG)."""
+    px = max(1, int(round(size * dpr)))
+    key = (symbol, px)
+    pm = _pixmaps.get(key)
+    if pm is not None:
+        return pm
+    renderer = _piece_renderer(symbol)
+    if renderer is None:
+        return None
+    pm = QPixmap(px, px)
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    renderer.render(p, QRectF(0, 0, px, px))
+    p.end()
+    if len(_pixmaps) >= _PIXMAPS_MAX:
+        _pixmaps.clear()
+    _pixmaps[key] = pm
+    return pm
+
+
 LIGHT_SQ = QColor("#e8eef6")
 DARK_SQ = QColor("#5584b8")
 LAST_HL = QColor(255, 214, 90, 125)
@@ -57,7 +85,10 @@ BG = QColor("#121212")
 class BoardWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(430, 470)
+        # Pequeno de propósito: a tela de análise precisa caber em 1366x768
+        # (com gráfico, botões e barra de informações). O tabuleiro se adapta
+        # ao espaço que sobrar.
+        self.setMinimumSize(240, 240)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.board = chess.Board()
         self.flipped = False
@@ -79,10 +110,11 @@ class BoardWidget(QWidget):
         self._drag_from = None      # casa inicial do arrasto
         self._drag_to = None        # casa atual durante o arrasto
         self._dragging = False
+        self._undo: list[tuple[str, list, set]] = []   # pilha de Ctrl+Z
         self.setToolTip(
             "Botão direito: arraste para desenhar setas (repita para apagar) "
             "ou clique numa casa para destacá-la em vermelho.\n"
-            "Botão esquerdo: limpa todas as setas e casas destacadas."
+            "Botão esquerdo: limpa as anotações desta posição (Ctrl+Z desfaz)."
         )
         # pulso do brilho vermelho enquanto o rei estiver em cheque
         self._pulse = QTimer(self)
@@ -118,27 +150,72 @@ class BoardWidget(QWidget):
         self.flipped = flipped
         self.update()
 
-    def clear_current_arrows(self):
+    # ---------------------------------------------------------- desfazer
+
+    def _snapshot(self, fen: str | None = None):
+        """Guarda as anotações de uma posição antes de alterá-las (Ctrl+Z)."""
+        fen = fen or self.board.fen()
+        self._undo.append((
+            fen,
+            list(self._user_arrows.get(fen, [])),
+            set(self._user_highlights.get(fen, set())),
+        ))
+        if len(self._undo) > 60:
+            del self._undo[0]
+
+    def desfazer(self) -> bool:
+        """Desfaz a última alteração de setas/destaques. True se desfez algo."""
+        if not self._undo:
+            return False
+        fen, setas, casas = self._undo.pop()
+        self._user_arrows[fen] = setas
+        self._user_highlights[fen] = casas
+        if self.board.fen() == fen:
+            self.user_arrows = setas
+            self.user_highlights = casas
+        self.update()
+        return True
+
+    def clear_current_arrows(self, undo: bool = True):
         """Apaga as setas desenhadas na posição exibida."""
-        self._user_arrows[self.board.fen()] = []
-        self.user_arrows = self._user_arrows[self.board.fen()]
+        fen = self.board.fen()
+        if not self._user_arrows.get(fen):
+            return
+        if undo:
+            self._snapshot(fen)
+        self._user_arrows[fen] = []
+        self.user_arrows = self._user_arrows[fen]
         self.update()
 
-    def clear_current_highlights(self):
+    def clear_current_highlights(self, undo: bool = True):
         """Apaga as casas destacadas na posição exibida."""
-        self._user_highlights[self.board.fen()] = set()
-        self.user_highlights = self._user_highlights[self.board.fen()]
+        fen = self.board.fen()
+        if not self._user_highlights.get(fen):
+            return
+        if undo:
+            self._snapshot(fen)
+        self._user_highlights[fen] = set()
+        self.user_highlights = self._user_highlights[fen]
         self.update()
 
-    def clear_current_annotations(self):
-        """Apaga setas e destaques da posição exibida."""
-        self.clear_current_arrows()
-        self.clear_current_highlights()
+    def clear_current_annotations(self, undo: bool = True):
+        """Apaga setas e destaques apenas da posição exibida."""
+        fen = self.board.fen()
+        if not self._user_arrows.get(fen) and not self._user_highlights.get(fen):
+            return
+        if undo:
+            self._snapshot(fen)
+        self._user_arrows[fen] = []
+        self._user_highlights[fen] = set()
+        self.user_arrows = self._user_arrows[fen]
+        self.user_highlights = self._user_highlights[fen]
+        self.update()
 
     def clear_all_annotations(self):
         """Apaga setas e destaques de todas as posições (ex.: outra partida)."""
         self._user_arrows.clear()
         self._user_highlights.clear()
+        self._undo.clear()
         self.user_arrows = self._user_arrows.setdefault(self.board.fen(), [])
         self.user_highlights = self._user_highlights.setdefault(
             self.board.fen(), set())
@@ -251,14 +328,18 @@ class BoardWidget(QWidget):
         p.setPen(QPen(QColor("#555555"), 1))
         p.drawLine(QPointF(x, y + bar_h / 2), QPointF(x + bar_w, y + bar_h / 2))
 
-        # texto do valor (compacto, cabe na faixa inferior)
+        # texto do valor: dentro da barra (não depende da faixa de coordenadas,
+        # que é a primeira coisa a ser cortada quando a janela fica baixa)
         label = self._eval_label()
-        p.setPen(QColor("#dddddd"))
         f = QFont()
-        f.setPixelSize(11)
+        f.setPixelSize(max(9, min(11, int(bar_w * 0.40))))
         p.setFont(f)
-        p.drawText(QRectF(x - 7, y + bar_h + 2, self._eb, self._cs - 2),
-                   Qt.AlignCenter, label)
+        alvo = QRectF(x, y + 3, bar_w, max(14.0, min(18.0, sq * 0.28)))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(15, 15, 15, 205))
+        p.drawRoundedRect(alvo, 4, 4)
+        p.setPen(QColor("#f0f0f0"))
+        p.drawText(alvo, Qt.AlignCenter, label)
 
     def _eval_label(self) -> str:
         cp = self.eval_white_cp if not self.flipped else -self.eval_white_cp
@@ -335,8 +416,11 @@ class BoardWidget(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            # botão esquerdo limpa todas as anotações do tabuleiro
-            self.clear_all_annotations()
+            ox, oy, sq = self._geometry()
+            # limpa apenas as anotações desta posição (e só se o clique foi
+            # numa casa do tabuleiro, não na barra de avaliação)
+            if sq > 0 and self._square_at(event.position(), ox, oy, sq) is not None:
+                self.clear_current_annotations()
             event.accept()
             return
         if event.button() == Qt.RightButton:
@@ -385,6 +469,7 @@ class BoardWidget(QWidget):
         Várias casas de origem podem apontar para a mesma casa de destino.
         """
         arrow = (frm, to)
+        self._snapshot()
         if arrow in self.user_arrows:
             self.user_arrows.remove(arrow)
         else:
@@ -393,6 +478,7 @@ class BoardWidget(QWidget):
 
     def _toggle_highlight(self, sq_idx):
         """Marca/desmarca uma casa em vermelho."""
+        self._snapshot()
         if sq_idx in self.user_highlights:
             self.user_highlights.discard(sq_idx)
         else:
@@ -509,15 +595,15 @@ class BoardWidget(QWidget):
             self._render_piece(p, rect, piece.symbol())
 
     def _render_piece(self, p, rect, symbol, opacity=1.0):
-        renderer = _piece_renderer(symbol)
         p.save()
         if opacity < 1.0:
             p.setOpacity(opacity)
-        if renderer is not None:
-            inset = rect.width() * 0.04
-            r = QRectF(rect.x() + inset, rect.y() + inset,
-                       rect.width() - 2 * inset, rect.height() - 2 * inset)
-            renderer.render(p, r)
+        inset = rect.width() * 0.04
+        r = QRectF(rect.x() + inset, rect.y() + inset,
+                   rect.width() - 2 * inset, rect.height() - 2 * inset)
+        pm = _piece_pixmap(symbol, r.width(), self.devicePixelRatioF())
+        if pm is not None:
+            p.drawPixmap(r, pm, QRectF(0, 0, pm.width(), pm.height()))
         else:
             self._render_glyph(p, rect, symbol)
         p.restore()

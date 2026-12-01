@@ -6,8 +6,8 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-    QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton,
-    QVBoxLayout, QWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QMenu, QPlainTextEdit,
+    QPushButton, QVBoxLayout, QWidget,
 )
 
 from pgncraft import config
@@ -26,6 +26,18 @@ def side_of(game, name: str) -> str | None:
     if game.black.strip().casefold() == n:
         return "black"
     return None
+
+
+DICA_INICIAL = (
+    "Use \u2190 \u2192 ou clique num lance.  ·  Botão direito: setas e "
+    "casas vermelhas; esquerdo limpa (Ctrl+Z desfaz)."
+)
+# Texto "do pior caso" de um lance (cabe mais que qualquer combinação real):
+# serve para a barra de informações ter altura estável ao navegar.
+TEXTO_LONGO = (
+    "Melhor opção: Nf3+ · perdeu 99.9 pts de chance · "
+    "gastou 999.9 s · relógio 120:00"
+)
 
 
 def fmt_clock(value) -> str:
@@ -56,10 +68,11 @@ class AnalysisView(QWidget):
         self.positions = []     # FEN após cada lance; positions[0] = início
         self.eval_white = []    # avaliação (brancas) alinhada com positions
         self._nota_idx = None   # lance a que o texto da caixa de nota se refere
+        self._info_cache = (0, "", 0)   # (largura, fonte, altura do texto mais longo)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(12)
+        root.setContentsMargins(16, 12, 16, 12)
+        root.setSpacing(8)
 
         # ------------------------------------------------ cabeçalho (jogadores)
         self.header = QFrame()
@@ -99,11 +112,11 @@ class AnalysisView(QWidget):
         root.addWidget(self.cache_bar)
 
         body = QHBoxLayout()
-        body.setSpacing(16)
+        body.setSpacing(12)
 
         # ------------------------------------------------ centro: tabuleiro
         center = QVBoxLayout()
-        center.setSpacing(10)
+        center.setSpacing(8)
         self.board = BoardWidget()
         center.addWidget(self.board, 1)
 
@@ -166,7 +179,7 @@ class AnalysisView(QWidget):
         self.info_detail.setWordWrap(True)
         il.addWidget(self.info_title)
         il.addWidget(self.info_detail)
-        self.info.setFixedHeight(66)
+        # a altura é ajustada em _ajustar_info() (o texto pode ter 1–4 linhas)
         center.addWidget(self.info)
         body.addLayout(center, 1)
 
@@ -257,6 +270,11 @@ class AnalysisView(QWidget):
             sc = QShortcut(QKeySequence(keys), self)
             sc.setContext(Qt.WindowShortcut)
             sc.activated.connect(slot)
+
+        # Ctrl+Z: desfaz as anotações do tabuleiro; na caixa de nota, o texto
+        self._undo_shortcut = QShortcut(QKeySequence.Undo, self)
+        self._undo_shortcut.setContext(Qt.WindowShortcut)
+        self._undo_shortcut.activated.connect(self._desfazer)
 
     @staticmethod
     def _icon_size():
@@ -408,6 +426,69 @@ class AnalysisView(QWidget):
         self.player_combo.setCurrentIndex(1 if self.board.flipped else 0)
         self.player_combo.blockSignals(False)
 
+    def _desfazer(self):
+        """Ctrl+Z: desfaz anotações do tabuleiro (ou o texto, se ele tem foco)."""
+        foco = QApplication.focusWidget()
+        if isinstance(foco, (QPlainTextEdit, QLineEdit)):
+            foco.undo()
+            return
+        self.board.desfazer()
+
+    def _altura_texto(self, texto: str, largura: int) -> int:
+        """Altura que um texto com quebra de linha ocupa na largura dada."""
+        lbl = QLabel(texto, self)
+        lbl.setWordWrap(True)
+        lbl.setFont(self.info_detail.font())
+        lbl.setFixedWidth(largura)
+        lbl.hide()          # é só para medir: nunca pode aparecer na tela
+        lbl.ensurePolished()
+        altura = lbl.heightForWidth(largura)
+        lbl.deleteLater()
+        return altura
+
+    def _ajustar_info(self):
+        """Dá à barra de informações a altura que o texto realmente precisa.
+
+        QLabel com quebra de linha devolve um sizeHint de uma linha só, então
+        a barra ficava com 54px e o texto (2–4 linhas em telas estreitas) era
+        cortado. O tamanho acompanha o heightForWidth — e nunca fica menor que
+        o texto mais longo possível (dica da posição inicial e um lance com
+        todas as informações), para a barra e o tabuleiro não mudarem de
+        tamanho ao navegar.
+        """
+        d = self.info_detail
+        largura = d.width()
+        if largura <= 0:
+            return
+        atual = self._altura_texto(d.text(), largura) if d.text().strip() else 0
+        chave = (largura, d.font().key())
+        if self._info_cache[:2] != chave:
+            base = max(self._altura_texto(DICA_INICIAL, largura),
+                       self._altura_texto(TEXTO_LONGO, largura))
+            self._info_cache = (largura, d.font().key(), base)
+        preciso = max(16, atual, self._info_cache[2])
+        d.setFixedHeight(preciso)
+        # a altura do cartão é calculada explicitamente: o sizeHint do QLabel
+        # com quebra de linha continua "grande" e inflaria a barra
+        lay = self.info.layout()
+        m = lay.contentsMargins()
+        altura = (m.top() + m.bottom() + lay.spacing()
+                  + self.info_title.sizeHint().height() + preciso
+                  + 2 * self.info.frameWidth())
+        if self.info.height() != altura:
+            self.info.setFixedHeight(altura)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._ajustar_info()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # na primeira exibição a fonte do tema ainda pode não estar aplicada;
+        # mede de novo para a altura da barra já sair certa
+        self._info_cache = (0, "", 0)
+        self._ajustar_info()
+
     def _refresh(self):
         if not self.ga:
             return
@@ -439,10 +520,8 @@ class AnalysisView(QWidget):
             self.info_detail.setText("  ·  ".join(partes) if partes else " ")
         else:
             self.info_title.setText("<b style='font-size:15px'>Posição inicial</b>")
-            self.info_detail.setText(
-                "Use as setas \u2190 \u2192 do teclado ou clique em um lance.  ·  "
-                "Botão direito: setas e casas vermelhas. Botão esquerdo: limpa tudo."
-            )
+            self.info_detail.setText(DICA_INICIAL)
+        self._ajustar_info()
 
         self.board.set_position(
             board, last_move=last_move, best_uci=best_uci, categoria=categoria,

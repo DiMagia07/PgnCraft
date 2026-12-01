@@ -34,6 +34,8 @@ class Engine:
         self.depth = int(depth) if depth else config.DEFAULT_ANALYSIS_DEPTH
         self._engine = None
         self._lock = threading.Lock()
+        self._atual = None          # análise em andamento (para cancelar)
+        self._parar = False         # cancelamento pedido (antes ou durante a busca)
 
     def start(self) -> None:
         if self._engine is not None:
@@ -79,19 +81,45 @@ class Engine:
         return score.white().score(mate_score=config.MATE_SCORE)
 
     def analyze_position(self, board: chess.Board, multipv: int = 2, root_moves=None):
-        """Avalia a posição. Retorna dicts {cp_brancas, pv}, do melhor ao pior."""
+        """Avalia a posição. Retorna dicts {cp_brancas, pv}, do melhor ao pior.
+
+        Usa ``analysis()`` (em vez de ``analyse()``) para que ``stop()`` possa
+        interromper a busca de outra thread quando o usuário cancela.
+        """
         with self._lock:
-            info = self._engine.analyse(
+            if self._parar:
+                return []
+            res = self._engine.analysis(
                 board,
                 chess.engine.Limit(depth=self.depth),
                 multipv=multipv,
                 root_moves=root_moves,
             )
+            self._atual = res
+            try:
+                # o cancelamento pode ter sido pedido enquanto a busca iniciava
+                if self._parar:
+                    res.stop()
+                for _ in res:      # percorre as atualizações até o "bestmove"
+                    pass
+                infos = res.multipv
+            finally:
+                self._atual = None
         results = []
-        infos = info if isinstance(info, list) else [info]
         for i in infos:
             score = i.get("score")
             if score is None:
                 continue
             results.append({"cp_brancas": self._cp_white(score), "pv": i.get("pv", [])})
         return results
+
+    def stop(self) -> None:
+        """Interrompe a busca em andamento (pode ser chamado de outra thread)."""
+        self._parar = True
+        res = self._atual
+        if res is None:
+            return
+        try:
+            res.stop()
+        except Exception:  # noqa: BLE001 - motor já encerrado
+            pass

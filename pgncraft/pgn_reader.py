@@ -161,6 +161,59 @@ def parse_pgn(text: str) -> GameData:
     return _to_game_data(game, raw)
 
 
+def _descrever_partida_com_erro(game, erro: str) -> str:
+    """Texto curto para o resumo do lote: 'Fulano vs Ciclano: lance ilegal (Nf9)'."""
+    brancas = (game.headers.get("White") or "?").strip() or "?"
+    pretas = (game.headers.get("Black") or "?").strip() or "?"
+    m = re.search(r"san: '([^']+)'", erro)
+    detalhe = f"lance ilegal ({m.group(1)})" if m else "lance ilegal"
+    return f"{brancas} vs {pretas}: {detalhe}"
+
+
+def _erro_de_leitura(erro_lance: str | None) -> PgnError:
+    if erro_lance:
+        m = re.search(r"san: '([^']+)'", erro_lance)
+        lance = f" ({m.group(1)})" if m else ""
+        return PgnError(
+            f"PGN inválido: há um lance ilegal ou mal escrito{lance}. "
+            "Confira o texto da partida."
+        )
+    return PgnError(
+        "PGN inválido: não encontrei nenhum lance. "
+        "Verifique se o texto foi exportado pelo Chess.com."
+    )
+
+
+def _ler_partidas(text: str) -> tuple[list[GameData], list[str], str | None]:
+    """Lê as partidas válidas e descreve as descartadas (para avisar no lote)."""
+    raw = text.strip()
+    candidatos = [raw]
+    partes = re.split(r"\n\s*\n", raw, maxsplit=1)
+    if len(partes) == 2:
+        candidatos.append(partes[0] + "\n\n" + _clean_movetext(partes[1]))
+
+    melhor: list[GameData] = []
+    descartes: list[str] = []
+    erro_lance = None
+    for candidato in candidatos:
+        jogos = [g for g in _read_all(candidato) if g.headers or g.next() is not None]
+        validos: list[GameData] = []
+        problemas: list[str] = []
+        for g in jogos:
+            if g.errors:
+                erro_lance = str(g.errors[0])
+                problemas.append(_descrever_partida_com_erro(g, erro_lance))
+                continue
+            if g.next() is None:
+                continue
+            validos.append(_to_game_data(g))
+        if len(validos) > len(melhor):
+            melhor, descartes = validos, problemas
+        if melhor:
+            break
+    return melhor, descartes, erro_lance
+
+
 def parse_pgn_games(text: str) -> list[GameData]:
     """Interpreta uma ou mais partidas do mesmo texto.
 
@@ -170,43 +223,20 @@ def parse_pgn_games(text: str) -> list[GameData]:
     """
     if not text or not text.strip():
         raise PgnError("O PGN está vazio. Cole o texto da partida ou abra um arquivo.")
+    validos, _descartes, erro_lance = _ler_partidas(text)
+    if not validos:
+        raise _erro_de_leitura(erro_lance)
+    return validos
 
-    raw = text.strip()
-    candidatos = [raw]
-    partes = re.split(r"\n\s*\n", raw, maxsplit=1)
-    if len(partes) == 2:
-        candidatos.append(partes[0] + "\n\n" + _clean_movetext(partes[1]))
 
-    melhor: list[GameData] = []
-    erro_lance = None
-    for candidato in candidatos:
-        jogos = [g for g in _read_all(candidato) if g.headers or g.next() is not None]
-        validos = []
-        for g in jogos:
-            if g.errors:
-                erro_lance = str(g.errors[0])
-                continue
-            if g.next() is None:
-                continue
-            validos.append(_to_game_data(g))
-        if len(validos) > len(melhor):
-            melhor = validos
-        if melhor:
-            break
-
-    if not melhor:
-        if erro_lance:
-            m = re.search(r"san: '([^']+)'", erro_lance)
-            lance = f" ({m.group(1)})" if m else ""
-            raise PgnError(
-                f"PGN inválido: há um lance ilegal ou mal escrito{lance}. "
-                "Confira o texto da partida."
-            )
-        raise PgnError(
-            "PGN inválido: não encontrei nenhum lance. "
-            "Verifique se o texto foi exportado pelo Chess.com."
-        )
-    return melhor
+def parse_pgn_games_com_erros(text: str) -> tuple[list[GameData], list[str]]:
+    """Como parse_pgn_games, mas também devolve a descrição das descartadas."""
+    if not text or not text.strip():
+        raise PgnError("O PGN está vazio. Cole o texto da partida ou abra um arquivo.")
+    validos, descartes, erro_lance = _ler_partidas(text)
+    if not validos:
+        raise _erro_de_leitura(erro_lance)
+    return validos, descartes
 
 
 def game_signature(gd: GameData) -> str:

@@ -73,6 +73,17 @@ class TestPgnReader(unittest.TestCase):
         self.assertTrue(all(g.moves for g in gds))
         self.assertNotEqual(gds[0].white, gds[1].white)
 
+    def test_avisa_quais_partidas_do_lote_falharam(self):
+        ruim = (
+            '[Event "Teste"]\n[White "Ana"]\n[Black "Bia"]\n[Result "*"]\n\n'
+            "1. e4 e5 2. Bh6 Nc6 *\n"
+        )
+        gds, erros = pgn_reader.parse_pgn_games_com_erros(_pgn("game1.pgn") + "\n\n" + ruim)
+        self.assertEqual(len(gds), 1)
+        self.assertEqual(len(erros), 1)
+        self.assertIn("Ana vs Bia", erros[0])
+        self.assertIn("Bh6", erros[0])
+
     def test_assinatura_ignora_relogio(self):
         original = pgn_reader.parse_pgn(_pgn("game3.pgn"))
         outro = pgn_reader.parse_pgn(

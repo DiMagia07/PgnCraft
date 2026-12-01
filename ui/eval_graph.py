@@ -21,7 +21,7 @@ class EvalGraph(QWidget):
         super().__init__(parent)
         self.valores: list[int] = []
         self.idx = 0
-        self.setFixedHeight(64)
+        self.setFixedHeight(52)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Curva de avaliação — clique para ir a um lance")
 
