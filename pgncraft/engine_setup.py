@@ -1,5 +1,6 @@
 """Download do Stockfish (Windows) para a pasta engine/ ao lado do programa."""
 import ctypes
+import hashlib
 import io
 import os
 import sys
@@ -11,7 +12,14 @@ from . import config
 BASE_URL = "https://github.com/official-stockfish/Stockfish/releases/download/sf_17/"
 # O primeiro exige AVX2 (CPUs de 2013 em diante). O segundo é o build genérico,
 # para processadores antigos — sem ele o motor abria e morria na hora.
-ARQUIVOS = ["stockfish-windows-x86-64-avx2.zip", "stockfish-windows-x86-64.zip"]
+# O SHA-256 é conferido depois do download: se o arquivo no servidor mudar,
+# o app avisa em vez de executar um binário diferente.
+ARQUIVOS = [
+    ("stockfish-windows-x86-64-avx2.zip",
+     "918ef7568b23d5f1a22ec188eefe7a2b19aa2fc81f132bafc60c58669c1b7d12"),
+    ("stockfish-windows-x86-64.zip",
+     "641719d7b00ceb3b3a8927cb31a251bcd0688ab0f57d2c1df5a18b4b61442024"),
+]
 
 # Constante de winnt.h (IsProcessorFeaturePresent)
 _PF_AVX2 = 40
@@ -54,9 +62,9 @@ def download_stockfish(progress_cb=None, should_cancel=None) -> str:
         nomes.reverse()
 
     erros = []
-    for nome in nomes:
+    for nome, esperado in nomes:
         try:
-            return _baixar(nome, dest, progress_cb, should_cancel)
+            return _baixar(nome, esperado, dest, progress_cb, should_cancel)
         except DownloadCancelled:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -71,7 +79,7 @@ def download_stockfish(progress_cb=None, should_cancel=None) -> str:
     )
 
 
-def _baixar(nome: str, dest: str, progress_cb, should_cancel) -> str:
+def _baixar(nome: str, esperado: str, dest: str, progress_cb, should_cancel) -> str:
     url = BASE_URL + nome
     buf = io.BytesIO()
     with urllib.request.urlopen(url, timeout=30) as r:
@@ -86,7 +94,16 @@ def _baixar(nome: str, dest: str, progress_cb, should_cancel) -> str:
             if progress_cb:
                 progress_cb(buf.tell(), total)
 
-    with zipfile.ZipFile(buf) as z:
+    dados = buf.getvalue()
+    if esperado:
+        obtido = hashlib.sha256(dados).hexdigest()
+        if obtido != esperado:
+            raise RuntimeError(
+                "o arquivo baixado não confere com o esperado (SHA-256). "
+                "Pode ter havido alteração no servidor ou corrupção no download."
+            )
+
+    with zipfile.ZipFile(io.BytesIO(dados)) as z:
         for info in z.infolist():
             base = os.path.basename(info.filename).lower()
             if base.startswith("stockfish") and base.endswith(".exe"):

@@ -17,11 +17,12 @@ acertos de cada lado e salva tudo localmente em SQLite.
 - Porcentagem de acertos de brancas e pretas.
 - Tabuleiro interativo com navegação (⏮ ◀ ▶ ⏭, setas do teclado e clique na lista), destaque do último lance,
   selo da categoria sobre a peça, seta da melhor opção e barra de vantagem.
-- **Anotações no tabuleiro** (somente botão direito): arraste para desenhar quantas setas
-  quiser (por posição), com setas em L para o cavalo; várias origens podem apontar
-  para a mesma casa, e repetir exatamente o mesmo arrasto apaga a seta. Clique numa casa para
-  destacá-la em vermelho. O botão esquerdo limpa todas as setas e destaques. As setas também
-  saem na imagem PNG exportada.
+- **Anotações no tabuleiro** (sessão atual, por posição — para estudar aquele lance):
+  arraste com o botão direito para desenhar quantas setas quiser (setas em L para o cavalo),
+  várias origens podem apontar para a mesma casa, e repetir o mesmo arrasto apaga a seta.
+  Clique com o botão direito numa casa para destacá-la em vermelho. O botão esquerdo limpa
+  as anotações **da posição exibida** e **Ctrl+Z** desfaz. As setas também saem na imagem PNG.
+  Elas não são salvas no banco (somem ao fechar o app) — para algo permanente, use a nota do lance.
 - **Gráfico de avaliação** clicável abaixo do tabuleiro: mostra a virada da partida lance a lance.
 - **Rei em cheque** com halo vermelho pulsando; no **xeque-mate** o destaque fica fixo.
 - **Sons** ao navegar (lance, captura, roque, promoção, cheque e mate), com botão **Som** para desligar.

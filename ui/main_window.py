@@ -16,11 +16,13 @@ from .worker import AnalysisWorker, DownloadWorker, UpdateChecker
 
 PAGE_IMPORT, PAGE_SAVED, PAGE_ANALYSIS, PAGE_SUMMARY = range(4)
 
+TITULO = "PgnCraft \u2014 An\u00e1lise de partidas de xadrez"
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("PgnCraft — Análise de partidas de xadrez")
+        self.setWindowTitle(TITULO)
         self.setWindowIcon(theme.app_icon())
         self.resize(1360, 860)
         self.setMinimumSize(1020, 680)
@@ -439,12 +441,16 @@ class MainWindow(QMainWindow):
         except Exception:  # noqa: BLE001
             pass
         if self.worker is not None and self.worker.isRunning():
+            # 1) interrompe a busca do motor (responde em poucos ms)
             self.worker.cancel()
-            # a busca atual do motor não é interrompível; 10 s cobre com folga
-            # a profundidade padrão. Só então, como último recurso, encerra.
-            if not self.worker.wait(10000):
-                self.worker.terminate()
-                self.worker.wait(2000)
+            if not self.worker.wait(3000):
+                # 2) encerra o processo do Stockfish: a busca termina na hora
+                #    e não fica um stockfish.exe órfão consumindo CPU
+                self.worker.force_stop()
+                if not self.worker.wait(3000):
+                    # 3) último recurso (thread travada de verdade)
+                    self.worker.terminate()
+                    self.worker.wait(1500)
         if self.dl_worker is not None and self.dl_worker.isRunning():
             self.dl_worker.cancel()
             self.dl_worker.wait(3000)
